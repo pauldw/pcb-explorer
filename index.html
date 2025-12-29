@@ -1394,6 +1394,7 @@
         let edgeFlipInterval = null; // Interval for flipping between edge endpoints
         let edgeFlipIndex = 0; // Which endpoint is currently shown (0 or 1)
         let edgePreviewNodeId = null; // Node ID currently shown during edge preview
+        let hoveredLegend = null; // 'best' or 'worst' when legend label is hovered
 
         // Restore a previous state from the graph
         function restoreState(node) {
@@ -1509,11 +1510,21 @@
                 if (hoveredNode && node.id === hoveredNode.id) {
                     return '#00ffff';
                 }
+                // Highlight nodes matching hovered legend score
+                if (hoveredLegend === 'best' && node.score === stateHistory.minScore) {
+                    return '#00ffff';
+                }
+                if (hoveredLegend === 'worst' && node.score === stateHistory.maxScore) {
+                    return '#00ffff';
+                }
                 return getScoreColor(node.score);
             }).nodeVal(node => {
                 if (node.id === stateHistory.currentNodeId) return 4;
                 if (edgePreviewNodeId && node.id === edgePreviewNodeId) return 3;
                 if (hoveredNode && node.id === hoveredNode.id) return 3;
+                // Enlarge nodes matching hovered legend score
+                if (hoveredLegend === 'best' && node.score === stateHistory.minScore) return 3;
+                if (hoveredLegend === 'worst' && node.score === stateHistory.maxScore) return 3;
                 return 1;
             })
             .linkColor(link => {
@@ -3411,6 +3422,24 @@
             if (stateHistory.maxScore !== -Infinity) {
                 navigateToScore(stateHistory.maxScore);
             }
+        });
+
+        // Add hover handlers for legend labels to highlight matching nodes
+        document.getElementById('legend-best').addEventListener('mouseenter', () => {
+            hoveredLegend = 'best';
+            updateGraph();
+        });
+        document.getElementById('legend-best').addEventListener('mouseleave', () => {
+            hoveredLegend = null;
+            updateGraph();
+        });
+        document.getElementById('legend-worst').addEventListener('mouseenter', () => {
+            hoveredLegend = 'worst';
+            updateGraph();
+        });
+        document.getElementById('legend-worst').addEventListener('mouseleave', () => {
+            hoveredLegend = null;
+            updateGraph();
         });
     </script>
 </body>
