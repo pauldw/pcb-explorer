@@ -332,7 +332,8 @@
     <header>
         <h1>PCB Layout Optimizer</h1>
         <div class="controls">
-            <button class="btn-random" onclick="randomMove()">Random</button>
+            <button class="btn-random" onclick="randomMove()">Random Step</button>
+            <button class="btn-random" onclick="randomPeek()">Random Peek</button>
             <button class="btn-anneal" onclick="runSimulatedAnnealing()">Anneal</button>
             <button class="btn-step" onclick="annealStep()">Anneal Step</button>
             <button class="btn-reset" onclick="resetLayout()">Reset</button>
@@ -782,6 +783,18 @@
                     source: stateHistory.currentNodeId,
                     target: nodeId
                 });
+            }
+
+            // Get parent node position BEFORE updating currentNodeId
+            // so updateGraph can position the new node nearby
+            if (forceGraph && stateHistory.currentNodeId !== null) {
+                const existingData = forceGraph.graphData();
+                const parentNode = existingData.nodes.find(n => n.id === stateHistory.currentNodeId);
+                if (parentNode && parentNode.x !== undefined) {
+                    newNode.x = parentNode.x + (Math.random() - 0.5) * 30;
+                    newNode.y = parentNode.y + (Math.random() - 0.5) * 30;
+                    newNode.z = parentNode.z + (Math.random() - 0.5) * 30;
+                }
             }
 
             stateHistory.currentNodeId = nodeId;
@@ -1290,12 +1303,14 @@
             const nodes = stateHistory.nodes.map(n => {
                 const existing = existingNodeMap.get(n.id);
 
+                // Priority: 1) existing graph position, 2) pre-set position from captureState, 3) fallback
+                const x = existing?.x ?? n.x ?? (currentNodePos.x || 0) + (Math.random() - 0.5) * 30;
+                const y = existing?.y ?? n.y ?? (currentNodePos.y || 0) + (Math.random() - 0.5) * 30;
+                const z = existing?.z ?? n.z ?? (currentNodePos.z || 0) + (Math.random() - 0.5) * 30;
+
                 return {
                     ...n,
-                    // Preserve position if exists, otherwise place near current node with small random offset
-                    x: existing ? existing.x : (currentNodePos.x || 0) + (Math.random() - 0.5) * 30,
-                    y: existing ? existing.y : (currentNodePos.y || 0) + (Math.random() - 0.5) * 30,
-                    z: existing ? existing.z : (currentNodePos.z || 0) + (Math.random() - 0.5) * 30
+                    x, y, z
                 };
             });
 
@@ -2450,6 +2465,36 @@
 
             // Capture state with edge to previous state
             captureState('random');
+        }
+
+        function randomPeek() {
+            // Save the starting node to return to
+            const startNodeId = stateHistory.currentNodeId;
+            const startNode = stateHistory.nodes.find(n => n.id === startNodeId);
+            if (!startNode || !startNode.componentState) return;
+
+            // Do a random move (this creates a new node with edge)
+            randomMove();
+
+            // If we're still on the same node (collision prevented move), nothing to do
+            if (stateHistory.currentNodeId === startNodeId) return;
+
+            // Jump back to the starting node without animation
+            applyComponentState(startNode.componentState);
+
+            // Restore routes from the saved state if available
+            if (startNode.routes) {
+                routes = JSON.parse(JSON.stringify(startNode.routes));
+                routingResult = startNode.routingResult ? { ...startNode.routingResult } : null;
+            } else {
+                routeAllNets();
+            }
+
+            stateHistory.currentNodeId = startNodeId;
+            updateComponentList();
+            render();
+            updateScoreDisplay();
+            updateGraph();
         }
 
         // Simulated Annealing
