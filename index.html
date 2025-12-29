@@ -823,19 +823,20 @@
                     if (node.id === stateHistory.currentNodeId) {
                         return '#ffffff'; // White for current node
                     }
+                    if (hoveredNode && node.id === hoveredNode.id) {
+                        return '#00ffff'; // Cyan for hovered node
+                    }
                     return getScoreColor(node.score);
                 })
                 .nodeOpacity(0.9)
                 .nodeResolution(16)
-                .nodeRelSize(5)
-                .nodeVal(node => node.id === stateHistory.currentNodeId ? 4 : 1)
-                .nodeLabel(node => {
-                    let label = `State #${node.id}\nScore: ${node.score}`;
-                    if (node.moveDescription) {
-                        label += `\nMove: ${node.moveDescription}`;
-                    }
-                    return label;
+                .nodeRelSize(6)
+                .nodeVal(node => {
+                    if (node.id === stateHistory.currentNodeId) return 4;
+                    if (hoveredNode && node.id === hoveredNode.id) return 3;
+                    return 1;
                 })
+                .nodeLabel(node => `State #${node.id}\nScore: ${node.score}`)
                 .linkColor(link => {
                     // Highlight hovered edge in cyan
                     if (hoveredLink === link) {
@@ -875,8 +876,7 @@
                     return 1;
                 })
                 .linkOpacity(0.6)
-                .linkDirectionalArrowLength(3)
-                .linkDirectionalArrowRelPos(1)
+                .linkDirectionalArrowLength(0)
                 .linkLabel(link => {
                     const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
                     const targetId = typeof link.target === 'object' ? link.target.id : link.target;
@@ -887,12 +887,45 @@
                     // Re-apply link styling to update hover state
                     forceGraph.linkColor(forceGraph.linkColor()).linkWidth(forceGraph.linkWidth());
                 })
+                .linkHoverPrecision(8)
                 .onNodeClick(node => {
                     // Restore this state when clicked
                     restoreState(node);
                 })
                 .onNodeHover(node => {
+                    hoveredNode = node;
                     container.style.cursor = node ? 'pointer' : 'default';
+
+                    if (node && node.componentState) {
+                        // Save current state if not already previewing
+                        if (!previewState) {
+                            const currentNode = stateHistory.nodes.find(n => n.id === stateHistory.currentNodeId);
+                            previewState = {
+                                componentState: currentNode?.componentState,
+                                routes: routes,
+                                routingResult: routingResult
+                            };
+                        }
+                        // Preview this node's board state (without routes)
+                        applyComponentState(node.componentState);
+                        routes = [];
+                        routingResult = null;
+                        render();
+                        updateScoreDisplay();
+                    } else if (previewState) {
+                        // Restore current state
+                        if (previewState.componentState) {
+                            applyComponentState(previewState.componentState);
+                        }
+                        routes = previewState.routes;
+                        routingResult = previewState.routingResult;
+                        previewState = null;
+                        render();
+                        updateScoreDisplay();
+                    }
+
+                    // Refresh node styling
+                    forceGraph.nodeColor(forceGraph.nodeColor()).nodeVal(forceGraph.nodeVal());
                 })
                 .enableNodeDrag(false)
                 .enableNavigationControls(true)
@@ -989,7 +1022,7 @@
             return adjacent;
         }
 
-        // Determine what move an edge represents by comparing two states
+        // Determine what move an edge represents by comparing two states (symmetrical description)
         function describeMoveForEdge(sourceNodeId, targetNodeId) {
             const sourceNode = stateHistory.nodes.find(n => n.id === sourceNodeId);
             const targetNode = stateHistory.nodes.find(n => n.id === targetNodeId);
@@ -1013,15 +1046,11 @@
                 const dRot = tgt.rotation - src.rotation;
 
                 if (dx !== 0 || dy !== 0) {
-                    changes.push(`${src.id} → (${tgt.x}, ${tgt.y})`);
+                    changes.push(`${src.id}: (${src.x}, ${src.y}) ↔ (${tgt.x}, ${tgt.y})`);
                 }
 
                 if (dRot !== 0) {
-                    // Normalize rotation difference
-                    let rotation = ((dRot % 360) + 360) % 360;
-                    if (rotation === 270) rotation = -90;
-                    const dir = rotation > 0 && rotation <= 180 ? 'CW' : 'CCW';
-                    changes.push(`${src.id}: rotate ${dir} → ${tgt.rotation}°`);
+                    changes.push(`${src.id}: rotate ${src.rotation}° ↔ ${tgt.rotation}°`);
                 }
             }
 
@@ -1064,6 +1093,8 @@
         let currentTraversalPath = [];
         let isTraversing = false;
         let hoveredLink = null;
+        let hoveredNode = null;
+        let previewState = null; // Saved state during node hover preview
 
         // Restore a previous state from the graph
         function restoreState(node) {
@@ -1173,8 +1204,15 @@
                 if (node.id === stateHistory.currentNodeId) {
                     return '#ffffff';
                 }
+                if (hoveredNode && node.id === hoveredNode.id) {
+                    return '#00ffff';
+                }
                 return getScoreColor(node.score);
-            }).nodeVal(node => node.id === stateHistory.currentNodeId ? 4 : 1)
+            }).nodeVal(node => {
+                if (node.id === stateHistory.currentNodeId) return 4;
+                if (hoveredNode && node.id === hoveredNode.id) return 3;
+                return 1;
+            })
             .linkColor(link => {
                 if (hoveredLink === link) {
                     return '#00ffff';
@@ -2297,9 +2335,8 @@
                     case 3: comp.y -= 1; break;  // up
                 }
             } else {
-                // Rotate 90 degrees in one direction
-                const rotateDir = Math.random() < 0.5 ? 90 : -90;
-                comp.rotation = (comp.rotation + rotateDir + 360) % 360;
+                // Rotate 90 degrees clockwise
+                comp.rotation = (comp.rotation + 90) % 360;
             }
 
             // Ensure non-negative positions
@@ -2387,8 +2424,13 @@
                 routes = best.routes || [];
                 routingResult = best.routingResult;
 
-                // Capture the best state
-                captureState('anneal-best');
+                // Update to best state without creating edge (it may be many moves away)
+                const bestHash = generateStateHash();
+                const bestNode = stateHistory.nodes.find(n => n.stateHash === bestHash);
+                if (bestNode) {
+                    stateHistory.currentNodeId = bestNode.id;
+                    updateGraph();
+                }
 
                 console.log(`Annealing stopped. Best score: ${annealingState.bestScore}`);
                 console.log(`Routable: ${routingResult?.success ? 'Yes' : 'No'}`);
@@ -2446,8 +2488,13 @@
                     routes = best.routes || [];
                     routingResult = best.routingResult;
 
-                    // Capture the final best state
-                    captureState('anneal-best');
+                    // Update to best state without creating edge (it may be many moves away)
+                    const bestHash = generateStateHash();
+                    const bestNode = stateHistory.nodes.find(n => n.stateHash === bestHash);
+                    if (bestNode) {
+                        stateHistory.currentNodeId = bestNode.id;
+                        updateGraph();
+                    }
 
                     console.log(`Annealing complete. Best score: ${annealingState.bestScore}`);
                     console.log(`Routable: ${routingResult?.success ? 'Yes' : 'No'}`);
