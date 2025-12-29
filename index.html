@@ -1211,6 +1211,19 @@
             // Set initial camera position
             forceGraph.cameraPosition({ x: 0, y: 0, z: 500 });
 
+            // Keep orbit center on current node
+            forceGraph.onEngineTick(() => {
+                if (!stateHistory.currentNodeId) return;
+                const graphData = forceGraph.graphData();
+                const currentNode = graphData.nodes.find(n => n.id === stateHistory.currentNodeId);
+                if (currentNode && currentNode.x !== undefined) {
+                    const controls = forceGraph.controls();
+                    if (controls && controls.target) {
+                        controls.target.set(currentNode.x, currentNode.y, currentNode.z || 0);
+                    }
+                }
+            });
+
             // Handle window resize
             window.addEventListener('resize', () => {
                 if (forceGraph) {
