@@ -91,6 +91,47 @@
             color: white;
         }
 
+        .btn-neighbourhood {
+            background: #17a2b8;
+            color: white;
+        }
+
+        button:disabled {
+            background: #555 !important;
+            cursor: not-allowed;
+            opacity: 0.6;
+        }
+
+        button:disabled:hover {
+            transform: none;
+        }
+
+        .btn-tooltip {
+            position: relative;
+        }
+
+        .btn-tooltip:disabled::after {
+            content: attr(data-tooltip);
+            position: absolute;
+            bottom: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #333;
+            color: #fff;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            white-space: nowrap;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.2s;
+            margin-bottom: 5px;
+        }
+
+        .btn-tooltip:disabled:hover::after {
+            opacity: 1;
+        }
+
         .score-display {
             background: #0f3460;
             padding: 8px 16px;
@@ -338,6 +379,7 @@
             <button class="btn-random" onclick="randomPeekX10()">Random Peek x10</button>
             <button class="btn-anneal" onclick="runSimulatedAnnealing()">Anneal</button>
             <button class="btn-step" onclick="annealStep()">Anneal Step</button>
+            <button class="btn-neighbourhood btn-tooltip" id="btn-neighbourhood" onclick="exploreNeighbourhood()" disabled data-tooltip="Select a component first">Neighbourhood</button>
             <button class="btn-reset" onclick="resetLayout()">Reset</button>
         </div>
         <div class="score-display">
@@ -2526,6 +2568,16 @@
                 };
                 list.appendChild(item);
             }
+
+            // Update Neighbourhood button state
+            updateNeighbourhoodButton();
+        }
+
+        function updateNeighbourhoodButton() {
+            const btn = document.getElementById('btn-neighbourhood');
+            if (btn) {
+                btn.disabled = !selectedComponent;
+            }
         }
 
         // ============================================
@@ -2669,6 +2721,95 @@
             for (let i = 0; i < 10; i++) {
                 randomPeek();
             }
+        }
+
+        function exploreNeighbourhood() {
+            if (!selectedComponent) return;
+
+            const comp = selectedComponent;
+
+            // Save initial state
+            const initialX = comp.x;
+            const initialY = comp.y;
+            const initialRot = comp.rotation;
+            const initialNodeId = stateHistory.currentNodeId;
+
+            // 8 directions: N, NE, E, SE, S, SW, W, NW
+            const directions = [
+                { dx: 0, dy: -1 },  // N
+                { dx: 1, dy: -1 },  // NE
+                { dx: 1, dy: 0 },   // E
+                { dx: 1, dy: 1 },   // SE
+                { dx: 0, dy: 1 },   // S
+                { dx: -1, dy: 1 },  // SW
+                { dx: -1, dy: 0 },  // W
+                { dx: -1, dy: -1 }  // NW
+            ];
+
+            // 4 rotations: 0, 90, 180, 270
+            const rotations = [0, 90, 180, 270];
+
+            // Explore all 8 directions × 4 rotations = 32 states
+            for (const dir of directions) {
+                const newX = initialX + dir.dx;
+                const newY = initialY + dir.dy;
+
+                // Skip if out of bounds
+                if (newX < 0 || newY < 0) continue;
+
+                for (const rot of rotations) {
+                    // Return to initial node first (so edges connect properly)
+                    comp.x = initialX;
+                    comp.y = initialY;
+                    comp.rotation = initialRot;
+
+                    // Restore to initial node in graph
+                    stateHistory.currentNodeId = initialNodeId;
+
+                    // Now move to the new position
+                    comp.x = newX;
+                    comp.y = newY;
+                    comp.rotation = rot;
+
+                    // Route and capture state
+                    routeAllNets();
+                    captureStateWithIntermediates(
+                        [{ id: comp.id, x: initialX, y: initialY, rotation: initialRot }].concat(
+                            components.filter(c => c !== comp).map(c => ({
+                                id: c.id, x: c.x, y: c.y, rotation: c.rotation
+                            }))
+                        ),
+                        'neighbourhood',
+                        true
+                    );
+                }
+            }
+
+            // Return to initial state
+            comp.x = initialX;
+            comp.y = initialY;
+            comp.rotation = initialRot;
+
+            // Find and restore the initial node
+            const initialNode = stateHistory.nodes.find(n => n.id === initialNodeId);
+            if (initialNode) {
+                applyComponentState(initialNode.componentState);
+                if (initialNode.routes) {
+                    routes = JSON.parse(JSON.stringify(initialNode.routes));
+                    routingResult = initialNode.routingResult ? { ...initialNode.routingResult } : null;
+                } else {
+                    routeAllNets();
+                }
+            } else {
+                routeAllNets();
+            }
+
+            stateHistory.currentNodeId = initialNodeId;
+
+            updateComponentList();
+            render();
+            updateScoreDisplay();
+            updateGraph();
         }
 
         // Simulated Annealing
