@@ -332,9 +332,9 @@
     <header>
         <h1>PCB Layout Optimizer</h1>
         <div class="controls">
-            <button class="btn-random" onclick="randomPlacement()">Random</button>
+            <button class="btn-random" onclick="randomMove()">Random</button>
             <button class="btn-anneal" onclick="runSimulatedAnnealing()">Anneal</button>
-            <button class="btn-step" onclick="annealStep()">Step</button>
+            <button class="btn-step" onclick="annealStep()">Anneal Step</button>
             <button class="btn-reset" onclick="resetLayout()">Reset</button>
         </div>
         <div class="score-display">
@@ -554,48 +554,6 @@
             return positions;
         }
 
-        // Check if two component states are adjacent (reachable by a single valid move)
-        // A valid move is: one component moved in ONE axis only, OR one component rotated 90°
-        function areStatesAdjacent(state1, state2) {
-            if (!state1 || !state2) return false;
-
-            let changedComponents = 0;
-            let validChange = false;
-
-            for (const comp1 of state1) {
-                const comp2 = state2.find(c => c.id === comp1.id);
-                if (!comp2) return false;
-
-                const dx = comp2.x - comp1.x;
-                const dy = comp2.y - comp1.y;
-                const dRot = ((comp2.rotation - comp1.rotation) % 360 + 360) % 360;
-
-                if (dx !== 0 || dy !== 0 || dRot !== 0) {
-                    changedComponents++;
-
-                    if (changedComponents > 1) return false; // More than one component changed
-
-                    if (dRot !== 0) {
-                        // Rotation move - must be exactly 90° or 270° and no translation
-                        if ((dRot === 90 || dRot === 270) && dx === 0 && dy === 0) {
-                            validChange = true;
-                        } else {
-                            return false;
-                        }
-                    } else {
-                        // Translation move - must be in ONE axis only (any distance is ok due to variable step size)
-                        if ((dx !== 0 && dy === 0) || (dx === 0 && dy !== 0)) {
-                            validChange = true;
-                        } else {
-                            return false; // Diagonal move not allowed
-                        }
-                    }
-                }
-            }
-
-            return changedComponents === 1 && validChange;
-        }
-
         // Check if a component state would cause collisions
         function wouldCollide(componentState) {
             for (let i = 0; i < componentState.length; i++) {
@@ -743,23 +701,18 @@
             const existingNode = stateHistory.nodes.find(n => n.stateHash === hash);
 
             if (existingNode) {
-                // State already exists - add link from previous if different, edge requested, AND states are adjacent
+                // State already exists - add link from previous if different and edge requested
                 if (createEdge &&
                     stateHistory.currentNodeId !== null &&
                     stateHistory.currentNodeId !== existingNode.id) {
-                    const prevNode = stateHistory.nodes.find(n => n.id === stateHistory.currentNodeId);
-                    const isAdjacent = areStatesAdjacent(prevNode?.componentState, existingNode.componentState);
-
-                    if (isAdjacent) {
-                        const linkExists = stateHistory.links.some(l =>
-                            l.source === stateHistory.currentNodeId && l.target === existingNode.id
-                        );
-                        if (!linkExists) {
-                            stateHistory.links.push({
-                                source: stateHistory.currentNodeId,
-                                target: existingNode.id
-                            });
-                        }
+                    const linkExists = stateHistory.links.some(l =>
+                        l.source === stateHistory.currentNodeId && l.target === existingNode.id
+                    );
+                    if (!linkExists) {
+                        stateHistory.links.push({
+                            source: stateHistory.currentNodeId,
+                            target: existingNode.id
+                        });
                     }
                 }
 
@@ -823,17 +776,12 @@
             stateHistory.minScore = Math.min(stateHistory.minScore, score);
             stateHistory.maxScore = Math.max(stateHistory.maxScore, score);
 
-            // Add link from previous state only if requested AND states are adjacent
+            // Add link from previous state if requested
             if (createEdge && stateHistory.currentNodeId !== null) {
-                const prevNode = stateHistory.nodes.find(n => n.id === stateHistory.currentNodeId);
-                const isAdjacent = areStatesAdjacent(prevNode?.componentState, newNode.componentState);
-
-                if (isAdjacent) {
-                    stateHistory.links.push({
-                        source: stateHistory.currentNodeId,
-                        target: nodeId
-                    });
-                }
+                stateHistory.links.push({
+                    source: stateHistory.currentNodeId,
+                    target: nodeId
+                });
             }
 
             stateHistory.currentNodeId = nodeId;
@@ -2452,6 +2400,56 @@
 
             // Capture this state for the graph - no edge since it's a random jump
             captureState('random', false);
+        }
+
+        function randomMove() {
+            // Pick random component
+            const comp = components[Math.floor(Math.random() * components.length)];
+
+            // Save current position
+            const oldX = comp.x;
+            const oldY = comp.y;
+            const oldRot = comp.rotation;
+
+            // Make random move like high-temperature annealing (temp=100, maxStep=5)
+            const moveType = Math.random();
+            if (moveType < 0.7) {
+                // Translation: 1-5mm step
+                const stepSize = Math.floor(Math.random() * 5) + 1;
+                const direction = Math.floor(Math.random() * 4);
+                switch (direction) {
+                    case 0: comp.x += stepSize; break;  // right
+                    case 1: comp.x -= stepSize; break;  // left
+                    case 2: comp.y += stepSize; break;  // down
+                    case 3: comp.y -= stepSize; break;  // up
+                }
+            } else {
+                // Rotate 90 degrees clockwise
+                comp.rotation = (comp.rotation + 90) % 360;
+            }
+
+            // Ensure non-negative positions
+            comp.x = Math.max(0, comp.x);
+            comp.y = Math.max(0, comp.y);
+
+            // Check for collision - if so, revert
+            if (hasCollision(comp)) {
+                comp.x = oldX;
+                comp.y = oldY;
+                comp.rotation = oldRot;
+                return;
+            }
+
+            // Route the new layout
+            clearRoutes();
+            routeAllNets();
+
+            updateComponentList();
+            render();
+            updateScoreDisplay();
+
+            // Capture state with edge to previous state
+            captureState('random');
         }
 
         // Simulated Annealing
