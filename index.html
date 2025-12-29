@@ -2643,29 +2643,10 @@
 
             annealingRunning = false;
 
-            // Restore best state found so far
-            if (annealingState && annealingState.bestState) {
-                const best = annealingState.bestState;
-                for (const saved of best.components) {
-                    const comp = components.find(c => c.id === saved.id);
-                    if (comp) {
-                        comp.x = saved.x;
-                        comp.y = saved.y;
-                        comp.rotation = saved.rotation;
-                    }
-                }
-                routes = best.routes || [];
-                routingResult = best.routingResult;
-
-                // Update to best state without creating edge (it may be many moves away)
-                const bestHash = generateStateHash();
-                const bestNode = stateHistory.nodes.find(n => n.stateHash === bestHash);
-                if (bestNode) {
-                    stateHistory.currentNodeId = bestNode.id;
-                    updateGraph();
-                }
-
-                console.log(`Annealing stopped. Best score: ${annealingState.bestScore}`);
+            // Stay at current state - don't restore best state
+            // User can navigate to best state via the graph if desired
+            if (annealingState) {
+                console.log(`Annealing stopped. Best score: ${annealingState.bestScore}, Current score: ${calculateScore().total}`);
                 console.log(`Routable: ${routingResult?.success ? 'Yes' : 'No'}`);
             }
 
