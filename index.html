@@ -346,6 +346,7 @@
             padding: 10px 15px;
             border-radius: 6px;
             font-size: 11px;
+            width: 150px;
         }
 
         .graph-legend-title {
@@ -355,7 +356,7 @@
         }
 
         .graph-legend-gradient {
-            width: 120px;
+            width: 100%;
             height: 12px;
             background: linear-gradient(to right, #28a745, #ffc107, #e94560);
             border-radius: 3px;
@@ -366,6 +367,15 @@
             display: flex;
             justify-content: space-between;
             color: #888;
+        }
+
+        .graph-legend-labels span {
+            cursor: pointer;
+            transition: color 0.2s;
+        }
+
+        .graph-legend-labels span:hover {
+            color: #00ffff;
         }
     </style>
 </head>
@@ -455,8 +465,8 @@
             <div class="graph-legend-title">Score</div>
             <div class="graph-legend-gradient"></div>
             <div class="graph-legend-labels">
-                <span>Best</span>
-                <span>Worst</span>
+                <span id="legend-best">Best</span>
+                <span id="legend-worst">Worst</span>
             </div>
         </div>
     </div>
@@ -1552,6 +1562,19 @@
                 const currentNode = stateHistory.nodes.find(n => n.id === stateHistory.currentNodeId);
                 if (currentNode) {
                     indicatorEl.textContent = `#${currentNode.id} (score: ${currentNode.score})`;
+                }
+            }
+
+            // Update legend labels with actual scores
+            const legendBest = document.getElementById('legend-best');
+            const legendWorst = document.getElementById('legend-worst');
+            if (legendBest && legendWorst) {
+                if (stateHistory.minScore !== Infinity && stateHistory.maxScore !== -Infinity) {
+                    legendBest.textContent = `Best (${stateHistory.minScore})`;
+                    legendWorst.textContent = `Worst (${stateHistory.maxScore})`;
+                } else {
+                    legendBest.textContent = 'Best';
+                    legendWorst.textContent = 'Worst';
                 }
             }
 
@@ -3357,6 +3380,15 @@
         // INITIALIZATION
         // ============================================
 
+        // Navigate to a node with the given score (randomly chosen if multiple)
+        function navigateToScore(score) {
+            const matchingNodes = stateHistory.nodes.filter(n => n.score === score);
+            if (matchingNodes.length > 0) {
+                const randomNode = matchingNodes[Math.floor(Math.random() * matchingNodes.length)];
+                restoreState(randomNode);
+            }
+        }
+
         window.addEventListener('resize', resizeCanvas);
 
         initializeCircuit();
@@ -3368,6 +3400,18 @@
         // Initialize state graph
         initGraph();
         captureState('initial');
+
+        // Add click handlers for legend labels
+        document.getElementById('legend-best').addEventListener('click', () => {
+            if (stateHistory.minScore !== Infinity) {
+                navigateToScore(stateHistory.minScore);
+            }
+        });
+        document.getElementById('legend-worst').addEventListener('click', () => {
+            if (stateHistory.maxScore !== -Infinity) {
+                navigateToScore(stateHistory.maxScore);
+            }
+        });
     </script>
 </body>
 </html>
