@@ -335,7 +335,6 @@
             <button class="btn-random" onclick="randomPlacement()">Random</button>
             <button class="btn-anneal" onclick="runSimulatedAnnealing()">Anneal</button>
             <button class="btn-step" onclick="annealStep()">Step</button>
-            <button class="btn-route" onclick="runRouting()">Route</button>
             <button class="btn-reset" onclick="resetLayout()">Reset</button>
         </div>
         <div class="score-display">
@@ -2255,17 +2254,17 @@
             updateScoreDisplay();
         });
 
-        canvas.addEventListener('mouseup', () => {
+        document.addEventListener('mouseup', () => {
             if (isDragging && selectedComponent) {
-                // Capture state after manual move
+                // Route and capture state after manual move
+                routeAllNets();
+                render();
+                updateScoreDisplay();
                 captureState('manual');
             }
             isDragging = false;
-        });
+        }, true);  // Use capture phase to run before 3D graph handlers
 
-        canvas.addEventListener('mouseleave', () => {
-            isDragging = false;
-        });
 
         canvas.addEventListener('contextmenu', (e) => {
             e.preventDefault();
@@ -2288,7 +2287,7 @@
 
         function rotateComponent(comp) {
             comp.rotation = (comp.rotation + 90) % 360;
-            clearRoutes();
+            routeAllNets();
             updateComponentList();
             render();
             updateScoreDisplay();
