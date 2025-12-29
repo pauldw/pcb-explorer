@@ -1297,8 +1297,6 @@
                 const node = stateHistory.nodes.find(n => n.id === nodeId);
 
                 if (node && node.componentState) {
-                    // Update current position in path for highlighting
-                    currentTraversalPath = path.slice(0, i + 1);
 
                     // Apply this node's state
                     applyComponentState(node.componentState);
