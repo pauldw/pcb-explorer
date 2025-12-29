@@ -756,7 +756,10 @@
                     x: c.x,
                     y: c.y,
                     rotation: c.rotation
-                }))
+                })),
+                // Store routes for preview
+                routes: JSON.parse(JSON.stringify(routes)),
+                routingResult: routingResult ? { ...routingResult } : null
             };
 
             stateHistory.nodes.push(newNode);
@@ -823,6 +826,9 @@
                     if (node.id === stateHistory.currentNodeId) {
                         return '#ffffff'; // White for current node
                     }
+                    if (edgePreviewNodeId && node.id === edgePreviewNodeId) {
+                        return '#00ffff'; // Cyan for node being previewed during edge hover
+                    }
                     if (hoveredNode && node.id === hoveredNode.id) {
                         return '#00ffff'; // Cyan for hovered node
                     }
@@ -833,6 +839,7 @@
                 .nodeRelSize(6)
                 .nodeVal(node => {
                     if (node.id === stateHistory.currentNodeId) return 4;
+                    if (edgePreviewNodeId && node.id === edgePreviewNodeId) return 3;
                     if (hoveredNode && node.id === hoveredNode.id) return 3;
                     return 1;
                 })
@@ -883,9 +890,84 @@
                     return describeMoveForEdge(sourceId, targetId);
                 })
                 .onLinkHover(link => {
+                    // Skip if we're already hovering this same link
+                    if (link && hoveredLink === link) {
+                        return;
+                    }
+
+                    console.log('onLinkHover called', link);
+
+                    // Clean up previous edge hover state
+                    if (edgeFlipInterval) {
+                        clearInterval(edgeFlipInterval);
+                        edgeFlipInterval = null;
+                    }
+
                     hoveredLink = link;
-                    // Re-apply link styling to update hover state
+
+                    if (link) {
+                        // Get the two nodes connected by this edge
+                        const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
+                        const targetId = typeof link.target === 'object' ? link.target.id : link.target;
+                        console.log('sourceId:', sourceId, 'targetId:', targetId);
+                        const sourceNode = stateHistory.nodes.find(n => n.id === sourceId);
+                        const targetNode = stateHistory.nodes.find(n => n.id === targetId);
+                        console.log('sourceNode:', sourceNode, 'targetNode:', targetNode);
+
+                        if (sourceNode?.componentState && targetNode?.componentState) {
+                            // Save current state if not already previewing
+                            if (!previewState) {
+                                const currentNode = stateHistory.nodes.find(n => n.id === stateHistory.currentNodeId);
+                                previewState = {
+                                    componentState: currentNode?.componentState,
+                                    routes: routes,
+                                    routingResult: routingResult
+                                };
+                            }
+
+                            const nodes = [sourceNode, targetNode];
+                            edgeFlipIndex = 0;
+
+                            // Show first state immediately
+                            edgePreviewNodeId = nodes[0].id;
+                            applyComponentState(nodes[0].componentState);
+                            routes = nodes[0].routes || [];
+                            routingResult = nodes[0].routingResult || null;
+                            render();
+                            updateScoreDisplay();
+                            forceGraph.nodeColor(forceGraph.nodeColor()).nodeVal(forceGraph.nodeVal());
+
+                            // Start flipping between states
+                            console.log('Starting edge flip interval');
+                            edgeFlipInterval = setInterval(() => {
+                                edgeFlipIndex = 1 - edgeFlipIndex; // Toggle 0 <-> 1
+                                console.log('Flipping to index', edgeFlipIndex);
+                                const node = nodes[edgeFlipIndex];
+                                edgePreviewNodeId = node.id;
+                                applyComponentState(node.componentState);
+                                routes = node.routes || [];
+                                routingResult = node.routingResult || null;
+                                render();
+                                updateScoreDisplay();
+                                forceGraph.nodeColor(forceGraph.nodeColor()).nodeVal(forceGraph.nodeVal());
+                            }, 500); // Flip every 500ms
+                        }
+                    } else if (previewState) {
+                        // Restore current state when hover ends
+                        edgePreviewNodeId = null;
+                        if (previewState.componentState) {
+                            applyComponentState(previewState.componentState);
+                        }
+                        routes = previewState.routes;
+                        routingResult = previewState.routingResult;
+                        previewState = null;
+                        render();
+                        updateScoreDisplay();
+                    }
+
+                    // Re-apply link and node styling to update hover state
                     forceGraph.linkColor(forceGraph.linkColor()).linkWidth(forceGraph.linkWidth());
+                    forceGraph.nodeColor(forceGraph.nodeColor()).nodeVal(forceGraph.nodeVal());
                 })
                 .linkHoverPrecision(8)
                 .onNodeClick(node => {
@@ -895,6 +977,12 @@
                 .onNodeHover(node => {
                     hoveredNode = node;
                     container.style.cursor = node ? 'pointer' : 'default';
+
+                    // Don't interfere if we're in edge flip mode
+                    if (edgeFlipInterval) {
+                        forceGraph.nodeColor(forceGraph.nodeColor()).nodeVal(forceGraph.nodeVal());
+                        return;
+                    }
 
                     if (node && node.componentState) {
                         // Save current state if not already previewing
@@ -906,10 +994,10 @@
                                 routingResult: routingResult
                             };
                         }
-                        // Preview this node's board state (without routes)
+                        // Preview this node's board state with its stored routes
                         applyComponentState(node.componentState);
-                        routes = [];
-                        routingResult = null;
+                        routes = node.routes || [];
+                        routingResult = node.routingResult || null;
                         render();
                         updateScoreDisplay();
                     } else if (previewState) {
@@ -1095,6 +1183,9 @@
         let hoveredLink = null;
         let hoveredNode = null;
         let previewState = null; // Saved state during node hover preview
+        let edgeFlipInterval = null; // Interval for flipping between edge endpoints
+        let edgeFlipIndex = 0; // Which endpoint is currently shown (0 or 1)
+        let edgePreviewNodeId = null; // Node ID currently shown during edge preview
 
         // Restore a previous state from the graph
         function restoreState(node) {
@@ -1204,12 +1295,16 @@
                 if (node.id === stateHistory.currentNodeId) {
                     return '#ffffff';
                 }
+                if (edgePreviewNodeId && node.id === edgePreviewNodeId) {
+                    return '#00ffff';
+                }
                 if (hoveredNode && node.id === hoveredNode.id) {
                     return '#00ffff';
                 }
                 return getScoreColor(node.score);
             }).nodeVal(node => {
                 if (node.id === stateHistory.currentNodeId) return 4;
+                if (edgePreviewNodeId && node.id === edgePreviewNodeId) return 3;
                 if (hoveredNode && node.id === hoveredNode.id) return 3;
                 return 1;
             })
