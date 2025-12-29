@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>PCB Layout Optimizer - 555 Timer Buzzer</title>
+    <script src="https://unpkg.com/3d-force-graph@1.73.0/dist/3d-force-graph.min.js"></script>
     <style>
         * {
             margin: 0;
@@ -13,7 +14,7 @@
 
         body {
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background: #1a1a2e;
+            background: transparent;
             color: #eee;
             min-height: 100vh;
             display: flex;
@@ -21,13 +22,19 @@
         }
 
         header {
-            background: #16213e;
-            padding: 15px 20px;
+            position: fixed;
+            top: 10px;
+            left: 20px;
+            background: rgba(22, 33, 62, 0.95);
+            backdrop-filter: blur(10px);
+            padding: 10px 15px;
             display: flex;
             align-items: center;
-            gap: 20px;
+            gap: 15px;
             flex-wrap: wrap;
-            border-bottom: 2px solid #0f3460;
+            border-radius: 8px;
+            border: 1px solid rgba(74, 144, 217, 0.2);
+            z-index: 100;
         }
 
         h1 {
@@ -98,18 +105,25 @@
         }
 
         main {
-            flex: 1;
+            position: fixed;
+            top: 70px;
+            left: 20px;
+            bottom: 20px;
             display: flex;
-            padding: 20px;
-            gap: 20px;
+            flex-direction: column;
+            gap: 10px;
+            background: transparent;
+            z-index: 10;
+            width: 420px;
         }
 
         .canvas-container {
-            flex: 1;
-            background: #0d1b2a;
+            width: 100%;
+            height: 350px;
             border-radius: 8px;
             overflow: hidden;
             position: relative;
+            flex-shrink: 0;
         }
 
         canvas {
@@ -117,10 +131,12 @@
         }
 
         .sidebar {
-            width: 280px;
+            width: 100%;
+            flex: 1;
+            min-height: 0;
             background: #16213e;
             border-radius: 8px;
-            padding: 15px;
+            padding: 12px;
             overflow-y: auto;
         }
 
@@ -199,6 +215,117 @@
             height: 16px;
             border-radius: 3px;
         }
+
+        /* Full-screen graph background */
+        .graph-background {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 0;
+            pointer-events: auto;
+        }
+
+        /* Allow mouse events to pass through to graph when not over UI elements */
+        main, header {
+            pointer-events: none;
+        }
+
+        main *, header * {
+            pointer-events: auto;
+        }
+
+        .graph-background canvas {
+            display: block;
+        }
+
+        /* Main content floats above graph */
+        main {
+            z-index: 10;
+        }
+
+        .canvas-container {
+            background: rgba(13, 27, 42, 0.5);
+            border: 1px solid rgba(74, 144, 217, 0.3);
+            border-radius: 8px;
+        }
+
+        .sidebar {
+            background: rgba(22, 33, 62, 0.95);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(74, 144, 217, 0.2);
+            display: flex;
+            flex-direction: column;
+        }
+
+        .sidebar .component-list {
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+        }
+
+        /* Graph info overlay */
+        .graph-info {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            z-index: 20;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            pointer-events: none;
+        }
+
+        .graph-info > * {
+            pointer-events: auto;
+        }
+
+        .graph-stats-display {
+            background: rgba(15, 52, 96, 0.9);
+            backdrop-filter: blur(10px);
+            padding: 10px 15px;
+            border-radius: 6px;
+            font-size: 12px;
+        }
+
+        .graph-stats-display .label {
+            color: #888;
+            margin-right: 8px;
+        }
+
+        .graph-stats-display .value {
+            color: #4a90d9;
+            font-weight: bold;
+        }
+
+        .graph-legend {
+            background: rgba(15, 52, 96, 0.9);
+            backdrop-filter: blur(10px);
+            padding: 10px 15px;
+            border-radius: 6px;
+            font-size: 11px;
+        }
+
+        .graph-legend-title {
+            color: #e94560;
+            font-size: 12px;
+            margin-bottom: 6px;
+        }
+
+        .graph-legend-gradient {
+            width: 120px;
+            height: 12px;
+            background: linear-gradient(to right, #28a745, #ffc107, #e94560);
+            border-radius: 3px;
+            margin-bottom: 4px;
+        }
+
+        .graph-legend-labels {
+            display: flex;
+            justify-content: space-between;
+            color: #888;
+        }
     </style>
 </head>
 <body>
@@ -269,6 +396,25 @@
         </div>
     </main>
 
+    <!-- Full-screen 3D Force-Directed Graph Background -->
+    <div class="graph-background" id="graph-background"></div>
+
+    <!-- Graph Info Overlay -->
+    <div class="graph-info">
+        <div class="graph-stats-display">
+            <span class="label">States:</span><span class="value" id="graph-stats">0</span>
+            <span style="margin-left: 15px;" class="label">Current:</span><span class="value" id="current-node-indicator">#1</span>
+        </div>
+        <div class="graph-legend">
+            <div class="graph-legend-title">Score</div>
+            <div class="graph-legend-gradient"></div>
+            <div class="graph-legend-labels">
+                <span>Best</span>
+                <span>Worst</span>
+            </div>
+        </div>
+    </div>
+
     <script>
         // ============================================
         // CONFIGURATION
@@ -288,7 +434,7 @@
             selected: '#e94560',
             grid: '#1a2a3a',
             ratsnest: '#4a90d940',
-            background: '#0d1b2a',
+            background: 'transparent',
             // Routing colors
             traceTop: '#e63946',      // Red for top layer
             traceBottom: '#457b9d',   // Blue for bottom layer
@@ -375,6 +521,305 @@
         // Routing state
         let routes = [];           // Array of routed traces
         let routingResult = null;  // { success: boolean, unroutedNets: string[] }
+
+        // ============================================
+        // STATE HISTORY & 3D GRAPH
+        // ============================================
+
+        // State history tracking
+        let stateHistory = {
+            nodes: [],      // Array of { id, score, stateHash, source }
+            links: [],      // Array of { source, target }
+            currentNodeId: null,
+            minScore: Infinity,
+            maxScore: -Infinity
+        };
+
+        let forceGraph = null;
+        let graphInitialized = false;
+
+        // Generate a hash of the current board state for deduplication
+        function generateStateHash() {
+            const positions = components.map(c =>
+                `${c.id}:${c.x},${c.y},${c.rotation}`
+            ).sort().join('|');
+            return positions;
+        }
+
+        // Capture current state and add to history
+        // createEdge: whether to create an edge from the previous state (false for random jumps)
+        function captureState(source = 'manual', createEdge = true) {
+            const hash = generateStateHash();
+            const score = calculateScore().total;
+
+            // Check if this exact state already exists
+            const existingNode = stateHistory.nodes.find(n => n.stateHash === hash);
+
+            if (existingNode) {
+                // State already exists - add link from previous if different and edge requested
+                if (createEdge &&
+                    stateHistory.currentNodeId !== null &&
+                    stateHistory.currentNodeId !== existingNode.id) {
+                    const linkExists = stateHistory.links.some(l =>
+                        l.source === stateHistory.currentNodeId && l.target === existingNode.id
+                    );
+                    if (!linkExists) {
+                        stateHistory.links.push({
+                            source: stateHistory.currentNodeId,
+                            target: existingNode.id
+                        });
+                    }
+                }
+                stateHistory.currentNodeId = existingNode.id;
+                updateGraph();
+                return existingNode.id;
+            }
+
+            // Create new node
+            const nodeId = stateHistory.nodes.length + 1;
+            const newNode = {
+                id: nodeId,
+                score,
+                stateHash: hash,
+                source,
+                // Store component positions for potential restoration
+                componentState: components.map(c => ({
+                    id: c.id,
+                    x: c.x,
+                    y: c.y,
+                    rotation: c.rotation
+                }))
+            };
+
+            stateHistory.nodes.push(newNode);
+
+            // Update min/max scores for normalization
+            stateHistory.minScore = Math.min(stateHistory.minScore, score);
+            stateHistory.maxScore = Math.max(stateHistory.maxScore, score);
+
+            // Add link from previous state only if requested (not for random jumps)
+            if (createEdge && stateHistory.currentNodeId !== null) {
+                stateHistory.links.push({
+                    source: stateHistory.currentNodeId,
+                    target: nodeId
+                });
+            }
+
+            stateHistory.currentNodeId = nodeId;
+            updateGraph();
+
+            return nodeId;
+        }
+
+        // Get color based on normalized score (green = best, red = worst)
+        function getScoreColor(score) {
+            const range = stateHistory.maxScore - stateHistory.minScore;
+            if (range === 0) return '#4a90d9'; // Blue for single node
+
+            const normalized = (score - stateHistory.minScore) / range;
+
+            // Interpolate from green -> yellow -> red
+            if (normalized < 0.5) {
+                // Green to yellow
+                const t = normalized * 2;
+                const r = Math.round(40 + (255 - 40) * t);
+                const g = Math.round(167 + (193 - 167) * t);
+                const b = Math.round(69 - 62 * t);
+                return `rgb(${r}, ${g}, ${b})`;
+            } else {
+                // Yellow to red
+                const t = (normalized - 0.5) * 2;
+                const r = Math.round(255 - (255 - 233) * t);
+                const g = Math.round(193 - (193 - 69) * t);
+                const b = Math.round(7 + (96 - 7) * t);
+                return `rgb(${r}, ${g}, ${b})`;
+            }
+        }
+
+        // Initialize the 3D force-directed graph
+        function initGraph() {
+            const container = document.getElementById('graph-background');
+            if (!container || graphInitialized) return;
+
+            // Wait for 3d-force-graph library to load
+            if (typeof ForceGraph3D === 'undefined') {
+                setTimeout(initGraph, 100);
+                return;
+            }
+
+            forceGraph = ForceGraph3D()(container)
+                .backgroundColor('rgba(26, 26, 46, 0.97)')
+                .width(window.innerWidth)
+                .height(window.innerHeight)
+                .nodeColor(node => {
+                    if (node.id === stateHistory.currentNodeId) {
+                        return '#ffffff'; // White for current node
+                    }
+                    return getScoreColor(node.score);
+                })
+                .nodeOpacity(0.85)
+                .nodeResolution(16)
+                .nodeRelSize(4)
+                .nodeVal(node => node.id === stateHistory.currentNodeId ? 3 : 1)
+                .nodeLabel(node => `State #${node.id}\nScore: ${node.score}\nSource: ${node.source}`)
+                .linkColor(() => 'rgba(74, 144, 217, 0.3)')
+                .linkWidth(1)
+                .linkOpacity(0.5)
+                .linkDirectionalArrowLength(3)
+                .linkDirectionalArrowRelPos(1)
+                .onNodeClick(node => {
+                    // Restore this state when clicked
+                    restoreState(node);
+                })
+                .onNodeHover(node => {
+                    container.style.cursor = node ? 'pointer' : 'default';
+                })
+                .enableNodeDrag(false)
+                .enableNavigationControls(true)
+                .showNavInfo(false);
+
+            // Adjust forces for good spread
+            forceGraph.d3Force('charge').strength(-80);
+            forceGraph.d3Force('link').distance(40);
+
+            // Set initial camera position
+            forceGraph.cameraPosition({ x: 0, y: 0, z: 500 });
+
+            // Handle window resize
+            window.addEventListener('resize', () => {
+                if (forceGraph) {
+                    forceGraph.width(window.innerWidth);
+                    forceGraph.height(window.innerHeight);
+                }
+            });
+
+            graphInitialized = true;
+            updateGraph();
+        }
+
+        // Center the camera on the current node
+        function centerOnCurrentNode() {
+            if (!forceGraph || !stateHistory.currentNodeId) return;
+
+            const graphData = forceGraph.graphData();
+            const currentNode = graphData.nodes.find(n => n.id === stateHistory.currentNodeId);
+
+            if (currentNode && currentNode.x !== undefined) {
+                // Calculate appropriate distance based on number of nodes
+                const nodeCount = stateHistory.nodes.length;
+                const baseDistance = 300;
+                const distance = baseDistance + Math.sqrt(nodeCount) * 20;
+
+                // Position camera at an angle for better 3D view
+                const nodeX = currentNode.x || 0;
+                const nodeY = currentNode.y || 0;
+                const nodeZ = currentNode.z || 0;
+
+                // Smoothly move camera to look at current node
+                forceGraph.cameraPosition(
+                    { x: nodeX, y: nodeY - distance * 0.3, z: nodeZ + distance }, // Camera position
+                    { x: nodeX, y: nodeY, z: nodeZ },  // Look-at position (orbit center)
+                    1000  // Transition duration in ms
+                );
+            }
+        }
+
+        // Restore a previous state from the graph
+        function restoreState(node) {
+            if (!node.componentState) return;
+
+            for (const saved of node.componentState) {
+                const comp = components.find(c => c.id === saved.id);
+                if (comp) {
+                    comp.x = saved.x;
+                    comp.y = saved.y;
+                    comp.rotation = saved.rotation;
+                }
+            }
+
+            // Re-route and update
+            routeAllNets();
+            stateHistory.currentNodeId = node.id;
+
+            updateComponentList();
+            render();
+            updateScoreDisplay();
+            updateGraph();
+        }
+
+        // Update the graph with current data - incrementally to preserve positions
+        function updateGraph() {
+            if (!forceGraph) return;
+
+            const existingData = forceGraph.graphData();
+            const existingNodeMap = new Map();
+
+            // Store existing node positions
+            for (const node of existingData.nodes) {
+                existingNodeMap.set(node.id, {
+                    x: node.x,
+                    y: node.y,
+                    z: node.z
+                });
+            }
+
+            // Find current node position for placing new nodes nearby
+            const currentNodePos = existingNodeMap.get(stateHistory.currentNodeId) || { x: 0, y: 0, z: 0 };
+
+            // Build updated nodes, preserving positions for existing nodes
+            const nodes = stateHistory.nodes.map(n => {
+                const existing = existingNodeMap.get(n.id);
+                const isNew = !existing;
+
+                return {
+                    ...n,
+                    color: n.id === stateHistory.currentNodeId ? '#ffffff' : getScoreColor(n.score),
+                    // Preserve position if exists, otherwise place near current node with small random offset
+                    x: existing ? existing.x : (currentNodePos.x || 0) + (Math.random() - 0.5) * 30,
+                    y: existing ? existing.y : (currentNodePos.y || 0) + (Math.random() - 0.5) * 30,
+                    z: existing ? existing.z : (currentNodePos.z || 0) + (Math.random() - 0.5) * 30
+                };
+            });
+
+            const links = stateHistory.links.map(l => ({
+                source: l.source,
+                target: l.target
+            }));
+
+            forceGraph.graphData({ nodes, links });
+
+            // Update stats display
+            const statsEl = document.getElementById('graph-stats');
+            if (statsEl) {
+                statsEl.textContent = stateHistory.nodes.length;
+            }
+
+            // Update current node indicator
+            const indicatorEl = document.getElementById('current-node-indicator');
+            if (indicatorEl && stateHistory.currentNodeId) {
+                const currentNode = stateHistory.nodes.find(n => n.id === stateHistory.currentNodeId);
+                if (currentNode) {
+                    indicatorEl.textContent = `#${currentNode.id} (score: ${currentNode.score})`;
+                }
+            }
+
+            // Only center on first node or when explicitly needed
+            if (stateHistory.nodes.length === 1) {
+                setTimeout(centerOnCurrentNode, 300);
+            }
+        }
+
+        // Clear state history (called on reset)
+        function clearStateHistory() {
+            stateHistory = {
+                nodes: [],
+                links: [],
+                currentNodeId: null,
+                minScore: Infinity,
+                maxScore: -Infinity
+            };
+            updateGraph();
+        }
 
         // Initialize the 555 timer buzzer circuit
         function initializeCircuit() {
@@ -983,11 +1428,11 @@
             const offsetX = (canvas.width - viewWidth * scale) / 2 - (bbox.x - BOARD_PADDING) * scale;
             const offsetY = (canvas.height - viewHeight * scale) / 2 - (bbox.y - BOARD_PADDING) * scale;
 
-            ctx.save();
+            // Clear canvas completely by resetting dimensions
+            const w = canvas.width;
+            canvas.width = w;
 
-            // Clear background
-            ctx.fillStyle = COLORS.background;
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.save();
 
             ctx.translate(offsetX, offsetY);
             ctx.scale(scale, scale);
@@ -1263,6 +1708,10 @@
         });
 
         canvas.addEventListener('mouseup', () => {
+            if (isDragging && selectedComponent) {
+                // Capture state after manual move
+                captureState('manual');
+            }
             isDragging = false;
         });
 
@@ -1295,6 +1744,7 @@
             updateComponentList();
             render();
             updateScoreDisplay();
+            captureState('manual');
         }
 
         // ============================================
@@ -1359,6 +1809,9 @@
             updateComponentList();
             render();
             updateScoreDisplay();
+
+            // Capture this state for the graph - no edge since it's a random jump
+            captureState('random', false);
         }
 
         // Simulated Annealing
@@ -1466,6 +1919,8 @@
                         routingResult: routingResult ? { ...routingResult } : null
                     };
                 }
+                // Capture accepted state for the graph
+                captureState('anneal');
             } else {
                 // Revert position and routing state
                 comp.x = oldX;
@@ -1505,6 +1960,9 @@
                     routes = best.routes || [];
                     routingResult = best.routingResult;
 
+                    // Capture the final best state
+                    captureState('anneal-best');
+
                     console.log(`Annealing complete. Best score: ${annealingState.bestScore}`);
                     console.log(`Routable: ${routingResult?.success ? 'Yes' : 'No'}`);
 
@@ -1523,10 +1981,12 @@
             initializeCircuit();
             selectedComponent = null;
             annealingState = null;
+            clearStateHistory();  // Clear graph history
             routeAllNets();  // Route the reset layout
             updateComponentList();
             render();
             updateScoreDisplay();
+            captureState('initial', false);  // Capture initial state (no edge - fresh start)
         }
 
         function runRouting() {
@@ -1537,6 +1997,7 @@
 
             render();
             updateScoreDisplay();
+            captureState('route');  // Capture state after routing
 
             if (!result.success) {
                 console.log(`Routing completed in ${elapsed}ms`);
@@ -1562,6 +2023,10 @@
         resizeCanvas();
         updateComponentList();
         updateScoreDisplay();
+
+        // Initialize state graph
+        initGraph();
+        captureState('initial');
     </script>
 </body>
 </html>
