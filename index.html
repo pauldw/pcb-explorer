@@ -380,6 +380,7 @@
             <button class="btn-anneal" onclick="runSimulatedAnnealing()">Anneal</button>
             <button class="btn-step" onclick="annealStep()">Anneal Step</button>
             <button class="btn-neighbourhood btn-tooltip" id="btn-neighbourhood" onclick="exploreNeighbourhood()" disabled data-tooltip="Select a component first">Neighbourhood</button>
+            <button class="btn-neighbourhood" id="btn-full-neighbourhood" onclick="exploreFullNeighbourhood()">Full Neighbourhood</button>
             <button class="btn-reset" onclick="resetLayout()">Reset</button>
         </div>
         <div class="score-display">
@@ -2800,6 +2801,118 @@
                 } else {
                     routeAllNets();
                 }
+            } else {
+                routeAllNets();
+            }
+
+            stateHistory.currentNodeId = initialNodeId;
+
+            updateComponentList();
+            render();
+            updateScoreDisplay();
+            updateGraph();
+        }
+
+        async function exploreFullNeighbourhood() {
+            // Save initial state
+            const initialNodeId = stateHistory.currentNodeId;
+            const initialComponentState = components.map(c => ({
+                id: c.id,
+                x: c.x,
+                y: c.y,
+                rotation: c.rotation
+            }));
+
+            // 8 directions: N, NE, E, SE, S, SW, W, NW
+            const directions = [
+                { dx: 0, dy: -1 },  // N
+                { dx: 1, dy: -1 },  // NE
+                { dx: 1, dy: 0 },   // E
+                { dx: 1, dy: 1 },   // SE
+                { dx: 0, dy: 1 },   // S
+                { dx: -1, dy: 1 },  // SW
+                { dx: -1, dy: 0 },  // W
+                { dx: -1, dy: -1 }  // NW
+            ];
+
+            // 4 rotations: 0, 90, 180, 270
+            const rotations = [0, 90, 180, 270];
+
+            // Explore neighbourhood for each component
+            for (const comp of components) {
+                const initialX = comp.x;
+                const initialY = comp.y;
+                const initialRot = comp.rotation;
+
+                // Explore all 8 directions × 4 rotations = 32 states for this component
+                for (const dir of directions) {
+                    const newX = initialX + dir.dx;
+                    const newY = initialY + dir.dy;
+
+                    // Skip if out of bounds
+                    if (newX < 0 || newY < 0) continue;
+
+                    for (const rot of rotations) {
+                        // Return to initial node first (so edges connect properly)
+                        applyComponentState(initialComponentState);
+
+                        // Restore to initial node in graph
+                        stateHistory.currentNodeId = initialNodeId;
+
+                        // Now move this component to the new position
+                        comp.x = newX;
+                        comp.y = newY;
+                        comp.rotation = rot;
+
+                        // Skip if collision
+                        if (hasCollision(comp)) {
+                            comp.x = initialX;
+                            comp.y = initialY;
+                            comp.rotation = initialRot;
+                            continue;
+                        }
+
+                        // Route and capture state
+                        routeAllNets();
+                        captureStateWithIntermediates(
+                            initialComponentState,
+                            'neighbourhood',
+                            true
+                        );
+                    }
+                }
+
+                // Restore component to initial position before moving to next
+                comp.x = initialX;
+                comp.y = initialY;
+                comp.rotation = initialRot;
+
+                // Update display after each component
+                applyComponentState(initialComponentState);
+                stateHistory.currentNodeId = initialNodeId;
+                const initialNode = stateHistory.nodes.find(n => n.id === initialNodeId);
+                if (initialNode && initialNode.routes) {
+                    routes = JSON.parse(JSON.stringify(initialNode.routes));
+                    routingResult = initialNode.routingResult ? { ...initialNode.routingResult } : null;
+                } else {
+                    routeAllNets();
+                }
+
+                updateComponentList();
+                render();
+                updateScoreDisplay();
+                updateGraph();
+
+                // Small delay to allow UI to update
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+
+            // Return to initial state
+            applyComponentState(initialComponentState);
+            const initialNode = stateHistory.nodes.find(n => n.id === initialNodeId);
+            if (initialNode && initialNode.routes) {
+                routes = JSON.parse(JSON.stringify(initialNode.routes));
+                routingResult = initialNode.routingResult ? { ...initialNode.routingResult } : null;
             } else {
                 routeAllNets();
             }
