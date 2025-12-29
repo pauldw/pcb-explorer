@@ -1,0 +1,1567 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PCB Layout Optimizer - 555 Timer Buzzer</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #1a1a2e;
+            color: #eee;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        header {
+            background: #16213e;
+            padding: 15px 20px;
+            display: flex;
+            align-items: center;
+            gap: 20px;
+            flex-wrap: wrap;
+            border-bottom: 2px solid #0f3460;
+        }
+
+        h1 {
+            font-size: 1.2em;
+            color: #e94560;
+        }
+
+        .controls {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        button {
+            padding: 8px 16px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: all 0.2s;
+        }
+
+        button:hover {
+            transform: translateY(-1px);
+        }
+
+        button:active {
+            transform: translateY(0);
+        }
+
+        .btn-random {
+            background: #4a90d9;
+            color: white;
+        }
+
+        .btn-anneal {
+            background: #e94560;
+            color: white;
+        }
+
+        .btn-reset {
+            background: #555;
+            color: white;
+        }
+
+        .btn-step {
+            background: #28a745;
+            color: white;
+        }
+
+        .btn-route {
+            background: #9b59b6;
+            color: white;
+        }
+
+        .score-display {
+            background: #0f3460;
+            padding: 8px 16px;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 14px;
+        }
+
+        .score-display span {
+            color: #4a90d9;
+            font-weight: bold;
+        }
+
+        main {
+            flex: 1;
+            display: flex;
+            padding: 20px;
+            gap: 20px;
+        }
+
+        .canvas-container {
+            flex: 1;
+            background: #0d1b2a;
+            border-radius: 8px;
+            overflow: hidden;
+            position: relative;
+        }
+
+        canvas {
+            display: block;
+        }
+
+        .sidebar {
+            width: 280px;
+            background: #16213e;
+            border-radius: 8px;
+            padding: 15px;
+            overflow-y: auto;
+        }
+
+        .sidebar h2 {
+            font-size: 1em;
+            color: #e94560;
+            margin-bottom: 10px;
+            padding-bottom: 5px;
+            border-bottom: 1px solid #0f3460;
+        }
+
+        .component-list {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            margin-bottom: 20px;
+        }
+
+        .component-item {
+            background: #0f3460;
+            padding: 8px 12px;
+            border-radius: 4px;
+            font-size: 13px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+
+        .component-item:hover {
+            background: #1a4a7a;
+        }
+
+        .component-item.selected {
+            background: #e94560;
+        }
+
+        .component-item .name {
+            font-weight: bold;
+            color: #4a90d9;
+        }
+
+        .component-item .details {
+            color: #888;
+            font-size: 11px;
+            margin-top: 2px;
+        }
+
+        .help {
+            font-size: 12px;
+            color: #888;
+            line-height: 1.6;
+        }
+
+        .help kbd {
+            background: #0f3460;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-family: monospace;
+        }
+
+        .legend {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            margin-top: 15px;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 12px;
+        }
+
+        .legend-color {
+            width: 16px;
+            height: 16px;
+            border-radius: 3px;
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>PCB Layout Optimizer</h1>
+        <div class="controls">
+            <button class="btn-random" onclick="randomPlacement()">Random</button>
+            <button class="btn-anneal" onclick="runSimulatedAnnealing()">Anneal</button>
+            <button class="btn-step" onclick="annealStep()">Step</button>
+            <button class="btn-route" onclick="runRouting()">Route</button>
+            <button class="btn-reset" onclick="resetLayout()">Reset</button>
+        </div>
+        <div class="score-display">
+            Area: <span id="area-score">0</span> mm² |
+            Wire: <span id="wire-score">0</span> mm |
+            Total: <span id="total-score">0</span> |
+            <span id="route-status">Not routed</span>
+        </div>
+    </header>
+
+    <main>
+        <div class="canvas-container">
+            <canvas id="board"></canvas>
+        </div>
+        <div class="sidebar">
+            <h2>Components</h2>
+            <div class="component-list" id="component-list"></div>
+
+            <h2>Controls</h2>
+            <div class="help">
+                <p><kbd>Click</kbd> Select component</p>
+                <p><kbd>Drag</kbd> Move component</p>
+                <p><kbd>R</kbd> Rotate selected 90°</p>
+                <p><kbd>Right-click</kbd> Rotate component</p>
+            </div>
+
+            <h2>Legend</h2>
+            <div class="legend">
+                <div class="legend-item">
+                    <div class="legend-color" style="background: #2d5a27;"></div>
+                    <span>IC (555 Timer)</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-color" style="background: #8b4513;"></div>
+                    <span>Resistors</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-color" style="background: #1e3a5f;"></div>
+                    <span>Capacitors</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-color" style="background: #4a4a4a;"></div>
+                    <span>Speaker</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-color" style="background: #e63946;"></div>
+                    <span>Top Layer Trace</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-color" style="background: #457b9d;"></div>
+                    <span>Bottom Layer Trace</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-color" style="background: #f4a261;"></div>
+                    <span>Via</span>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // ============================================
+        // CONFIGURATION
+        // ============================================
+        const GRID_SIZE = 1; // mm per grid unit
+        const PIXEL_SCALE = 8; // pixels per mm
+        const BOARD_PADDING = 10; // mm padding around components
+
+        // Component colors
+        const COLORS = {
+            ic: '#2d5a27',
+            resistor: '#8b4513',
+            capacitor: '#1e3a5f',
+            electrolytic: '#1e3a5f',
+            speaker: '#4a4a4a',
+            pin: '#ffd700',
+            selected: '#e94560',
+            grid: '#1a2a3a',
+            ratsnest: '#4a90d940',
+            background: '#0d1b2a',
+            // Routing colors
+            traceTop: '#e63946',      // Red for top layer
+            traceBottom: '#457b9d',   // Blue for bottom layer
+            via: '#f4a261',           // Orange for vias
+            unrouted: '#ff006680'     // Pink for failed routes
+        };
+
+        // Routing configuration
+        const ROUTE_GRID = 0.5;        // Routing grid resolution (mm) - finer than placement grid
+        const TRACE_WIDTH = 0.3;       // Trace width in mm
+        const VIA_COST = 2;            // Extra cost for placing a via (lower = more willing to use vias)
+        const UNROUTABLE_PENALTY = 1000; // Score penalty for each unroutable net
+
+        // ============================================
+        // COMPONENT DEFINITIONS
+        // ============================================
+
+        // Pin positions relative to component origin (0,0 is top-left)
+        // For rotation, these will be transformed
+        const COMPONENT_TYPES = {
+            'SOIC8': {
+                width: 5,
+                height: 4,
+                type: 'ic',
+                pins: [
+                    { name: '1', x: 0, y: 0.5 },
+                    { name: '2', x: 0, y: 1.5 },
+                    { name: '3', x: 0, y: 2.5 },
+                    { name: '4', x: 0, y: 3.5 },
+                    { name: '5', x: 5, y: 3.5 },
+                    { name: '6', x: 5, y: 2.5 },
+                    { name: '7', x: 5, y: 1.5 },
+                    { name: '8', x: 5, y: 0.5 }
+                ]
+            },
+            '0805': {
+                width: 2,
+                height: 1,
+                type: 'resistor',
+                pins: [
+                    { name: '1', x: 0, y: 0.5 },
+                    { name: '2', x: 2, y: 0.5 }
+                ]
+            },
+            '0805_CAP': {
+                width: 2,
+                height: 1,
+                type: 'capacitor',
+                pins: [
+                    { name: '1', x: 0, y: 0.5 },
+                    { name: '2', x: 2, y: 0.5 }
+                ]
+            },
+            'ELEC_SMALL': {
+                width: 4,
+                height: 4,
+                type: 'electrolytic',
+                pins: [
+                    { name: '+', x: 1, y: 4 },
+                    { name: '-', x: 3, y: 4 }
+                ]
+            },
+            'SPEAKER': {
+                width: 12,
+                height: 12,
+                type: 'speaker',
+                pins: [
+                    { name: '+', x: 5, y: 12 },
+                    { name: '-', x: 7, y: 12 }
+                ]
+            }
+        };
+
+        // ============================================
+        // BOARD STATE
+        // ============================================
+
+        let components = [];
+        let netlist = {};
+        let selectedComponent = null;
+        let isDragging = false;
+        let dragOffset = { x: 0, y: 0 };
+
+        // Routing state
+        let routes = [];           // Array of routed traces
+        let routingResult = null;  // { success: boolean, unroutedNets: string[] }
+
+        // Initialize the 555 timer buzzer circuit
+        function initializeCircuit() {
+            // Layout components with more spacing for easier routing
+            components = [
+                createComponent('U1', 'NE555', 'SOIC8', 15, 15, 0),
+                createComponent('R1', '1K', '0805', 5, 8, 0),
+                createComponent('R2', '15K', '0805', 5, 14, 0),
+                createComponent('R3', '5.6K', '0805', 28, 18, 0),
+                createComponent('C1', '10uF', 'ELEC_SMALL', 5, 20, 0),
+                createComponent('C2', '0.01uF', '0805_CAP', 22, 24, 0),
+                createComponent('C3', '100uF', 'ELEC_SMALL', 22, 5, 0),
+                createComponent('C4', '100uF', 'ELEC_SMALL', 22, 12, 0),
+                createComponent('SPK', 'Speaker', 'SPEAKER', 35, 10, 0)
+            ];
+
+            // Define netlist based on 555 astable oscillator
+            netlist = {
+                'VCC': ['U1.8', 'U1.4', 'R1.1', 'C3.+'],
+                'GND': ['U1.1', 'C1.-', 'C2.2', 'C3.-', 'C4.-', 'SPK.-'],
+                'DISCH': ['U1.7', 'R1.2', 'R2.1'],
+                'THRES': ['U1.6', 'U1.2', 'R2.2', 'C1.+'],
+                'CONT': ['U1.5', 'C2.1'],
+                'OUT': ['U1.3', 'C4.+', 'R3.1'],
+                'SPKP': ['R3.2', 'SPK.+']
+            };
+        }
+
+        function createComponent(id, name, packageType, x, y, rotation) {
+            const pkg = COMPONENT_TYPES[packageType];
+            return {
+                id,
+                name,
+                packageType,
+                width: pkg.width,
+                height: pkg.height,
+                type: pkg.type,
+                x,
+                y,
+                rotation,
+                pins: JSON.parse(JSON.stringify(pkg.pins))
+            };
+        }
+
+        // ============================================
+        // PIN POSITION CALCULATION
+        // ============================================
+
+        function getRotatedDimensions(comp) {
+            if (comp.rotation === 90 || comp.rotation === 270) {
+                return { width: comp.height, height: comp.width };
+            }
+            return { width: comp.width, height: comp.height };
+        }
+
+        function getPinPosition(comp, pinName) {
+            const pkg = COMPONENT_TYPES[comp.packageType];
+            const pin = pkg.pins.find(p => p.name === pinName);
+            if (!pin) return null;
+
+            let px = pin.x;
+            let py = pin.y;
+
+            // Apply rotation around component center
+            const cx = comp.width / 2;
+            const cy = comp.height / 2;
+
+            // Translate to origin
+            let rx = px - cx;
+            let ry = py - cy;
+
+            // Rotate
+            const rad = (comp.rotation * Math.PI) / 180;
+            const cos = Math.cos(rad);
+            const sin = Math.sin(rad);
+            const newX = rx * cos - ry * sin;
+            const newY = rx * sin + ry * cos;
+
+            // Get rotated dimensions for new center
+            const dims = getRotatedDimensions(comp);
+
+            // Translate back and add component position
+            return {
+                x: comp.x + newX + dims.width / 2,
+                y: comp.y + newY + dims.height / 2
+            };
+        }
+
+        function getAbsolutePinPosition(netRef) {
+            const [compId, pinName] = netRef.split('.');
+            const comp = components.find(c => c.id === compId);
+            if (!comp) return null;
+            return getPinPosition(comp, pinName);
+        }
+
+        // ============================================
+        // COLLISION DETECTION
+        // ============================================
+
+        function getComponentBounds(comp) {
+            const dims = getRotatedDimensions(comp);
+            return {
+                x1: comp.x,
+                y1: comp.y,
+                x2: comp.x + dims.width,
+                y2: comp.y + dims.height
+            };
+        }
+
+        function componentsOverlap(comp1, comp2) {
+            const b1 = getComponentBounds(comp1);
+            const b2 = getComponentBounds(comp2);
+
+            return !(b1.x2 <= b2.x1 || b2.x2 <= b1.x1 ||
+                     b1.y2 <= b2.y1 || b2.y2 <= b1.y1);
+        }
+
+        function hasCollision(comp, exclude = null) {
+            for (const other of components) {
+                if (other === comp || other === exclude) continue;
+                if (componentsOverlap(comp, other)) return true;
+            }
+            return false;
+        }
+
+        // ============================================
+        // A* AUTO-ROUTING
+        // ============================================
+
+        // Priority Queue implementation for A*
+        class PriorityQueue {
+            constructor() {
+                this.items = [];
+            }
+
+            enqueue(item, priority) {
+                // Binary search for insertion point
+                let low = 0, high = this.items.length;
+                while (low < high) {
+                    const mid = (low + high) >>> 1;
+                    if (this.items[mid].priority < priority) low = mid + 1;
+                    else high = mid;
+                }
+                this.items.splice(low, 0, { item, priority });
+            }
+
+            dequeue() {
+                return this.items.shift()?.item;
+            }
+
+            isEmpty() {
+                return this.items.length === 0;
+            }
+        }
+
+        // Build obstacle grid from component positions
+        function buildObstacleGrid() {
+            const bbox = calculateBoundingBox();
+            const padding = 5;
+            const minX = Math.floor((bbox.x - padding) / ROUTE_GRID) * ROUTE_GRID;
+            const minY = Math.floor((bbox.y - padding) / ROUTE_GRID) * ROUTE_GRID;
+            const maxX = Math.ceil((bbox.x + bbox.width + padding) / ROUTE_GRID) * ROUTE_GRID;
+            const maxY = Math.ceil((bbox.y + bbox.height + padding) / ROUTE_GRID) * ROUTE_GRID;
+
+            const gridWidth = Math.ceil((maxX - minX) / ROUTE_GRID);
+            const gridHeight = Math.ceil((maxY - minY) / ROUTE_GRID);
+
+            // Two layers: 0 = top, 1 = bottom
+            const obstacles = {
+                minX, minY, maxX, maxY,
+                gridWidth, gridHeight,
+                // Each cell stores: 0 = free, 1 = obstacle
+                top: new Uint8Array(gridWidth * gridHeight),
+                bottom: new Uint8Array(gridWidth * gridHeight),
+                // Track which pins are at each location for net connection
+                pinLocations: new Map()
+            };
+
+            // First, collect all pin positions AND create clearance zones around them
+            const clearanceCells = new Set();
+            const CLEARANCE = 2; // cells around each pin to keep clear
+
+            for (const comp of components) {
+                const pkg = COMPONENT_TYPES[comp.packageType];
+                for (const pin of pkg.pins) {
+                    const pos = getPinPosition(comp, pin.name);
+                    const gx = Math.round((pos.x - minX) / ROUTE_GRID);
+                    const gy = Math.round((pos.y - minY) / ROUTE_GRID);
+
+                    // Mark pin and surrounding cells as clearance
+                    for (let dy = -CLEARANCE; dy <= CLEARANCE; dy++) {
+                        for (let dx = -CLEARANCE; dx <= CLEARANCE; dx++) {
+                            const cx = gx + dx;
+                            const cy = gy + dy;
+                            if (cx >= 0 && cx < gridWidth && cy >= 0 && cy < gridHeight) {
+                                clearanceCells.add(`${cx},${cy}`);
+                            }
+                        }
+                    }
+
+                    // Track pin location
+                    if (gx >= 0 && gx < gridWidth && gy >= 0 && gy < gridHeight) {
+                        const key = `${gx},${gy}`;
+                        if (!obstacles.pinLocations.has(key)) {
+                            obstacles.pinLocations.set(key, []);
+                        }
+                        obstacles.pinLocations.get(key).push(`${comp.id}.${pin.name}`);
+                    }
+                }
+            }
+
+            // Mark component bodies as obstacles (on top layer where SMT components sit)
+            // But leave clearance zones around pins
+            for (const comp of components) {
+                const bounds = getComponentBounds(comp);
+                // Shrink slightly to keep edges routable
+                const shrink = ROUTE_GRID;
+                const x1 = Math.floor((bounds.x1 + shrink - minX) / ROUTE_GRID);
+                const y1 = Math.floor((bounds.y1 + shrink - minY) / ROUTE_GRID);
+                const x2 = Math.ceil((bounds.x2 - shrink - minX) / ROUTE_GRID);
+                const y2 = Math.ceil((bounds.y2 - shrink - minY) / ROUTE_GRID);
+
+                for (let y = y1; y < y2; y++) {
+                    for (let x = x1; x < x2; x++) {
+                        if (x >= 0 && x < gridWidth && y >= 0 && y < gridHeight) {
+                            const key = `${x},${y}`;
+                            // Only mark as obstacle if not in a pin clearance zone
+                            if (!clearanceCells.has(key)) {
+                                obstacles.top[y * gridWidth + x] = 1;
+                            }
+                        }
+                    }
+                }
+            }
+
+            return obstacles;
+        }
+
+        // A* pathfinding between two points with layer support
+        function aStarRoute(obstacles, startX, startY, endX, endY, occupiedCells) {
+            const { gridWidth, gridHeight, top, bottom, minX, minY } = obstacles;
+
+            // Convert to grid coordinates
+            const sx = Math.round((startX - minX) / ROUTE_GRID);
+            const sy = Math.round((startY - minY) / ROUTE_GRID);
+            const ex = Math.round((endX - minX) / ROUTE_GRID);
+            const ey = Math.round((endY - minY) / ROUTE_GRID);
+
+            // Validate bounds
+            if (sx < 0 || sx >= gridWidth || sy < 0 || sy >= gridHeight ||
+                ex < 0 || ex >= gridWidth || ey < 0 || ey >= gridHeight) {
+                return null;
+            }
+
+            // State: (x, y, layer) where layer 0 = top, 1 = bottom
+            // SMT pins are on top layer, so we must start and end on layer 0
+            const startState = `${sx},${sy},0`;
+            const endState = `${ex},${ey},0`;
+
+            // Allow start and end positions even if occupied (we need to reach pins)
+            const allowedCells = new Set([startState, endState]);
+
+            const openSet = new PriorityQueue();
+            const gScore = new Map();
+            const cameFrom = new Map();
+            const closedSet = new Set();
+
+            gScore.set(startState, 0);
+            openSet.enqueue(startState, heuristic(sx, sy, ex, ey));
+
+            // Directions: up, down, left, right
+            const dx = [0, 0, -1, 1];
+            const dy = [-1, 1, 0, 0];
+
+            let iterations = 0;
+            const maxIterations = gridWidth * gridHeight * 4; // Prevent infinite loops
+
+            while (!openSet.isEmpty() && iterations < maxIterations) {
+                iterations++;
+                const current = openSet.dequeue();
+
+                if (closedSet.has(current)) continue;
+                closedSet.add(current);
+
+                const [cx, cy, cl] = current.split(',').map(Number);
+
+                if (current === endState) {
+                    // Reconstruct path
+                    return reconstructPath(cameFrom, current, obstacles);
+                }
+
+                // Try moving in 4 directions on same layer
+                for (let d = 0; d < 4; d++) {
+                    const nx = cx + dx[d];
+                    const ny = cy + dy[d];
+
+                    if (nx < 0 || nx >= gridWidth || ny < 0 || ny >= gridHeight) continue;
+
+                    const neighborState = `${nx},${ny},${cl}`;
+                    if (closedSet.has(neighborState)) continue;
+
+                    const cellIdx = ny * gridWidth + nx;
+
+                    // Check if cell is blocked on this layer
+                    // Top layer has component obstacles, bottom layer is mostly free
+                    if (cl === 0 && top[cellIdx] === 1) continue;
+
+                    // Check if already occupied by another route (unless it's start/end)
+                    if (occupiedCells.has(neighborState) && !allowedCells.has(neighborState)) continue;
+
+                    const tentativeG = gScore.get(current) + 1;
+                    const currentG = gScore.get(neighborState);
+
+                    if (currentG === undefined || tentativeG < currentG) {
+                        cameFrom.set(neighborState, current);
+                        gScore.set(neighborState, tentativeG);
+                        const f = tentativeG + heuristic(nx, ny, ex, ey);
+                        openSet.enqueue(neighborState, f);
+                    }
+                }
+
+                // Try via to other layer (only if not at an obstacle on top layer)
+                const currentCellIdx = cy * gridWidth + cx;
+                if (top[currentCellIdx] !== 1) {
+                    const otherLayer = 1 - cl;
+                    const viaState = `${cx},${cy},${otherLayer}`;
+
+                    if (!closedSet.has(viaState) &&
+                        (!occupiedCells.has(viaState) || allowedCells.has(`${cx},${cy},0`))) {
+                        const tentativeG = gScore.get(current) + VIA_COST;
+                        const currentG = gScore.get(viaState);
+
+                        if (currentG === undefined || tentativeG < currentG) {
+                            cameFrom.set(viaState, current);
+                            gScore.set(viaState, tentativeG);
+                            const f = tentativeG + heuristic(cx, cy, ex, ey);
+                            openSet.enqueue(viaState, f);
+                        }
+                    }
+                }
+            }
+
+            return null; // No path found
+        }
+
+        function heuristic(x1, y1, x2, y2) {
+            return Math.abs(x2 - x1) + Math.abs(y2 - y1);
+        }
+
+        function reconstructPath(cameFrom, endState, obstacles) {
+            const path = [];
+            let current = endState;
+
+            while (current) {
+                const [x, y, layer] = current.split(',').map(Number);
+                path.unshift({
+                    x: x * ROUTE_GRID + obstacles.minX,
+                    y: y * ROUTE_GRID + obstacles.minY,
+                    layer,
+                    gridX: x,
+                    gridY: y
+                });
+                current = cameFrom.get(current);
+            }
+
+            // Mark vias
+            for (let i = 1; i < path.length; i++) {
+                if (path[i].layer !== path[i-1].layer) {
+                    path[i-1].isVia = true;
+                    path[i].isVia = true;
+                }
+            }
+
+            return path;
+        }
+
+        // Route all nets using A*
+        function routeAllNets() {
+            routes = [];
+            routingResult = { success: true, unroutedNets: [], routedNets: [] };
+
+            const obstacles = buildObstacleGrid();
+            const occupiedCells = new Set();
+
+            // Sort nets by number of pins (larger nets first - they're more constrained)
+            const netOrder = Object.entries(netlist)
+                .sort((a, b) => b[1].length - a[1].length);
+
+            for (const [netName, pins] of netOrder) {
+                if (pins.length < 2) continue;
+
+                // Get pin positions
+                const pinPositions = pins.map(p => {
+                    const pos = getAbsolutePinPosition(p);
+                    return pos ? { ...pos, name: p } : null;
+                }).filter(p => p);
+
+                if (pinPositions.length < 2) continue;
+
+                // Route using minimum spanning tree approach
+                // Start from first pin, connect to nearest unconnected pin
+                const connected = [pinPositions[0]];
+                const unconnected = pinPositions.slice(1);
+                const netRoutes = [];
+                let netSuccess = true;
+
+                while (unconnected.length > 0 && netSuccess) {
+                    let bestRoute = null;
+                    let bestDist = Infinity;
+                    let bestTarget = -1;
+                    let bestSource = -1;
+
+                    // Find shortest route from any connected pin to any unconnected pin
+                    for (let i = 0; i < connected.length; i++) {
+                        for (let j = 0; j < unconnected.length; j++) {
+                            const src = connected[i];
+                            const tgt = unconnected[j];
+
+                            const route = aStarRoute(obstacles, src.x, src.y, tgt.x, tgt.y, occupiedCells);
+                            if (route) {
+                                const dist = route.length;
+                                if (dist < bestDist) {
+                                    bestDist = dist;
+                                    bestRoute = route;
+                                    bestTarget = j;
+                                    bestSource = i;
+                                }
+                            }
+                        }
+                    }
+
+                    if (bestRoute) {
+                        // Mark cells as occupied (but not the endpoints - other routes may need them)
+                        for (let i = 1; i < bestRoute.length - 1; i++) {
+                            const point = bestRoute[i];
+                            occupiedCells.add(`${point.gridX},${point.gridY},${point.layer}`);
+                        }
+
+                        netRoutes.push({
+                            path: bestRoute,
+                            netName
+                        });
+
+                        // Move target to connected
+                        connected.push(unconnected[bestTarget]);
+                        unconnected.splice(bestTarget, 1);
+                    } else {
+                        // Debug: log what we tried to route
+                        console.log(`Failed to route net ${netName}`);
+                        console.log('  Connected pins:', connected.map(p => p.name));
+                        console.log('  Unconnected pins:', unconnected.map(p => p.name));
+                        netSuccess = false;
+                    }
+                }
+
+                if (netSuccess) {
+                    routes.push(...netRoutes);
+                    routingResult.routedNets.push(netName);
+                } else {
+                    routingResult.success = false;
+                    routingResult.unroutedNets.push(netName);
+                }
+            }
+
+            return routingResult;
+        }
+
+        // Clear routes when layout changes
+        function clearRoutes() {
+            routes = [];
+            routingResult = null;
+        }
+
+        // ============================================
+        // SCORING
+        // ============================================
+
+        function calculateBoundingBox() {
+            if (components.length === 0) return { width: 0, height: 0, x: 0, y: 0 };
+
+            let minX = Infinity, minY = Infinity;
+            let maxX = -Infinity, maxY = -Infinity;
+
+            for (const comp of components) {
+                const bounds = getComponentBounds(comp);
+                minX = Math.min(minX, bounds.x1);
+                minY = Math.min(minY, bounds.y1);
+                maxX = Math.max(maxX, bounds.x2);
+                maxY = Math.max(maxY, bounds.y2);
+            }
+
+            return {
+                x: minX,
+                y: minY,
+                width: maxX - minX,
+                height: maxY - minY
+            };
+        }
+
+        function calculateWireLength() {
+            let totalLength = 0;
+
+            for (const netName in netlist) {
+                const pins = netlist[netName];
+                if (pins.length < 2) continue;
+
+                // Calculate minimum spanning tree length (simplified: star topology from centroid)
+                const positions = pins.map(p => getAbsolutePinPosition(p)).filter(p => p);
+                if (positions.length < 2) continue;
+
+                // Find centroid
+                const cx = positions.reduce((s, p) => s + p.x, 0) / positions.length;
+                const cy = positions.reduce((s, p) => s + p.y, 0) / positions.length;
+
+                // Sum Manhattan distances to centroid
+                for (const pos of positions) {
+                    totalLength += Math.abs(pos.x - cx) + Math.abs(pos.y - cy);
+                }
+            }
+
+            return totalLength;
+        }
+
+        function calculateScore() {
+            const bbox = calculateBoundingBox();
+            const area = bbox.width * bbox.height;
+            const wire = calculateWireLength();
+
+            // Calculate routing penalty
+            let routingPenalty = 0;
+            let viaCount = 0;
+            let traceLength = 0;
+
+            if (routingResult) {
+                routingPenalty = routingResult.unroutedNets.length * UNROUTABLE_PENALTY;
+
+                // Count vias and trace length from actual routes
+                for (const route of routes) {
+                    traceLength += (route.path.length - 1) * ROUTE_GRID;
+                    for (const point of route.path) {
+                        if (point.isVia) viaCount++;
+                    }
+                }
+                viaCount = Math.floor(viaCount / 2); // Each via is counted twice (entry and exit)
+            }
+
+            // Combined score (area is primary, wire/routing is secondary)
+            return {
+                area: Math.round(area),
+                wire: Math.round(wire),
+                routingPenalty: Math.round(routingPenalty),
+                viaCount,
+                traceLength: Math.round(traceLength),
+                routable: routingResult ? routingResult.success : null,
+                total: Math.round(area + wire * 0.5 + routingPenalty)
+            };
+        }
+
+        function updateScoreDisplay() {
+            const score = calculateScore();
+            document.getElementById('area-score').textContent = score.area;
+            document.getElementById('wire-score').textContent = score.wire;
+            document.getElementById('total-score').textContent = score.total;
+
+            // Update routing status
+            const routeStatus = document.getElementById('route-status');
+            if (routeStatus) {
+                if (score.routable === null) {
+                    routeStatus.textContent = 'Not routed';
+                    routeStatus.style.color = '#888';
+                } else if (score.routable) {
+                    routeStatus.textContent = `Routed (${score.viaCount} vias)`;
+                    routeStatus.style.color = '#28a745';
+                } else {
+                    routeStatus.textContent = `Failed (${routingResult.unroutedNets.length} nets)`;
+                    routeStatus.style.color = '#e94560';
+                }
+            }
+        }
+
+        // ============================================
+        // CANVAS RENDERING
+        // ============================================
+
+        const canvas = document.getElementById('board');
+        const ctx = canvas.getContext('2d');
+
+        function resizeCanvas() {
+            const container = canvas.parentElement;
+            canvas.width = container.clientWidth;
+            canvas.height = container.clientHeight;
+            render();
+        }
+
+        function render() {
+            const bbox = calculateBoundingBox();
+            const viewWidth = Math.max(bbox.width + BOARD_PADDING * 2, 60);
+            const viewHeight = Math.max(bbox.height + BOARD_PADDING * 2, 50);
+
+            // Calculate scale to fit
+            const scaleX = canvas.width / (viewWidth * PIXEL_SCALE);
+            const scaleY = canvas.height / (viewHeight * PIXEL_SCALE);
+            const scale = Math.min(scaleX, scaleY, 1) * PIXEL_SCALE;
+
+            // Calculate offset to center
+            const offsetX = (canvas.width - viewWidth * scale) / 2 - (bbox.x - BOARD_PADDING) * scale;
+            const offsetY = (canvas.height - viewHeight * scale) / 2 - (bbox.y - BOARD_PADDING) * scale;
+
+            ctx.save();
+
+            // Clear background
+            ctx.fillStyle = COLORS.background;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            ctx.translate(offsetX, offsetY);
+            ctx.scale(scale, scale);
+
+            // Draw grid
+            drawGrid(bbox, scale);
+
+            // Draw traces (underneath components visually, but traces are on both layers)
+            drawTraces();
+
+            // Draw ratsnest for unrouted connections
+            drawRatsnest();
+
+            // Draw components
+            for (const comp of components) {
+                drawComponent(comp, comp === selectedComponent);
+            }
+
+            // Draw bounding box
+            ctx.strokeStyle = '#e9456040';
+            ctx.lineWidth = 0.5;
+            ctx.strokeRect(bbox.x, bbox.y, bbox.width, bbox.height);
+
+            ctx.restore();
+
+            // Store transform for mouse interaction
+            canvas._transform = { scale, offsetX, offsetY };
+        }
+
+        function drawGrid(bbox, scale) {
+            ctx.strokeStyle = COLORS.grid;
+            ctx.lineWidth = 0.1;
+
+            const startX = Math.floor(bbox.x - BOARD_PADDING);
+            const endX = Math.ceil(bbox.x + bbox.width + BOARD_PADDING);
+            const startY = Math.floor(bbox.y - BOARD_PADDING);
+            const endY = Math.ceil(bbox.y + bbox.height + BOARD_PADDING);
+
+            for (let x = startX; x <= endX; x += GRID_SIZE) {
+                ctx.beginPath();
+                ctx.moveTo(x, startY);
+                ctx.lineTo(x, endY);
+                ctx.stroke();
+            }
+
+            for (let y = startY; y <= endY; y += GRID_SIZE) {
+                ctx.beginPath();
+                ctx.moveTo(startX, y);
+                ctx.lineTo(endX, y);
+                ctx.stroke();
+            }
+        }
+
+        function drawComponent(comp, isSelected) {
+            const dims = getRotatedDimensions(comp);
+
+            ctx.save();
+
+            // Draw component body
+            ctx.fillStyle = COLORS[comp.type] || '#666';
+            if (isSelected) {
+                ctx.fillStyle = COLORS.selected;
+            }
+
+            // Check for collision
+            if (hasCollision(comp)) {
+                ctx.fillStyle = '#ff000080';
+            }
+
+            ctx.fillRect(comp.x, comp.y, dims.width, dims.height);
+
+            // Draw border
+            ctx.strokeStyle = isSelected ? '#fff' : '#000';
+            ctx.lineWidth = 0.2;
+            ctx.strokeRect(comp.x, comp.y, dims.width, dims.height);
+
+            // Draw pins
+            const pkg = COMPONENT_TYPES[comp.packageType];
+            for (const pin of pkg.pins) {
+                const pos = getPinPosition(comp, pin.name);
+                ctx.fillStyle = COLORS.pin;
+                ctx.beginPath();
+                ctx.arc(pos.x, pos.y, 0.3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Draw label
+            ctx.fillStyle = '#fff';
+            ctx.font = '1px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(comp.id, comp.x + dims.width / 2, comp.y + dims.height / 2);
+
+            ctx.restore();
+        }
+
+        function drawRatsnest() {
+            // Only draw ratsnest for unrouted nets
+            const routedNets = new Set(routingResult?.routedNets || []);
+
+            ctx.strokeStyle = COLORS.ratsnest;
+            ctx.lineWidth = 0.2;
+
+            for (const netName in netlist) {
+                // Skip if this net has been routed
+                if (routedNets.has(netName)) continue;
+
+                const pins = netlist[netName];
+                if (pins.length < 2) continue;
+
+                const positions = pins.map(p => getAbsolutePinPosition(p)).filter(p => p);
+                if (positions.length < 2) continue;
+
+                // Draw lines connecting all pins (simplified: connect to first pin)
+                // Use pink color for unrouted nets that failed routing
+                if (routingResult && routingResult.unroutedNets.includes(netName)) {
+                    ctx.strokeStyle = COLORS.unrouted;
+                    ctx.lineWidth = 0.4;
+                } else {
+                    ctx.strokeStyle = COLORS.ratsnest;
+                    ctx.lineWidth = 0.2;
+                }
+
+                for (let i = 1; i < positions.length; i++) {
+                    ctx.beginPath();
+                    ctx.moveTo(positions[0].x, positions[0].y);
+                    ctx.lineTo(positions[i].x, positions[i].y);
+                    ctx.stroke();
+                }
+            }
+        }
+
+        function drawTraces() {
+            if (routes.length === 0) return;
+
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+
+            // Draw bottom layer traces first (underneath)
+            ctx.lineWidth = TRACE_WIDTH;
+            for (const route of routes) {
+                drawTracePath(route.path, 1, COLORS.traceBottom);
+            }
+
+            // Draw top layer traces
+            for (const route of routes) {
+                drawTracePath(route.path, 0, COLORS.traceTop);
+            }
+
+            // Draw vias on top
+            for (const route of routes) {
+                for (const point of route.path) {
+                    if (point.isVia) {
+                        // Via outer ring
+                        ctx.fillStyle = COLORS.via;
+                        ctx.beginPath();
+                        ctx.arc(point.x, point.y, 0.4, 0, Math.PI * 2);
+                        ctx.fill();
+
+                        // Via inner hole
+                        ctx.fillStyle = COLORS.background;
+                        ctx.beginPath();
+                        ctx.arc(point.x, point.y, 0.15, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                }
+            }
+        }
+
+        function drawTracePath(path, layer, color) {
+            // Filter path segments for this layer
+            ctx.strokeStyle = color;
+            ctx.lineWidth = TRACE_WIDTH;
+
+            let inSegment = false;
+
+            for (let i = 0; i < path.length; i++) {
+                const point = path[i];
+
+                if (point.layer === layer) {
+                    if (!inSegment) {
+                        ctx.beginPath();
+                        ctx.moveTo(point.x, point.y);
+                        inSegment = true;
+                    } else {
+                        ctx.lineTo(point.x, point.y);
+                    }
+                } else {
+                    if (inSegment) {
+                        ctx.stroke();
+                        inSegment = false;
+                    }
+                }
+            }
+
+            if (inSegment) {
+                ctx.stroke();
+            }
+        }
+
+        // ============================================
+        // MOUSE INTERACTION
+        // ============================================
+
+        function screenToBoard(x, y) {
+            const t = canvas._transform;
+            if (!t) return { x: 0, y: 0 };
+            return {
+                x: (x - t.offsetX) / t.scale,
+                y: (y - t.offsetY) / t.scale
+            };
+        }
+
+        function getComponentAt(x, y) {
+            // Check in reverse order (top components first)
+            for (let i = components.length - 1; i >= 0; i--) {
+                const comp = components[i];
+                const bounds = getComponentBounds(comp);
+                if (x >= bounds.x1 && x <= bounds.x2 &&
+                    y >= bounds.y1 && y <= bounds.y2) {
+                    return comp;
+                }
+            }
+            return null;
+        }
+
+        canvas.addEventListener('mousedown', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            const pos = screenToBoard(e.clientX - rect.left, e.clientY - rect.top);
+
+            const comp = getComponentAt(pos.x, pos.y);
+
+            if (comp) {
+                selectedComponent = comp;
+                isDragging = true;
+                dragOffset = {
+                    x: pos.x - comp.x,
+                    y: pos.y - comp.y
+                };
+
+                // Move to top
+                const idx = components.indexOf(comp);
+                components.splice(idx, 1);
+                components.push(comp);
+            } else {
+                selectedComponent = null;
+            }
+
+            updateComponentList();
+            render();
+        });
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (!isDragging || !selectedComponent) return;
+
+            const rect = canvas.getBoundingClientRect();
+            const pos = screenToBoard(e.clientX - rect.left, e.clientY - rect.top);
+
+            // Snap to grid
+            const newX = Math.round((pos.x - dragOffset.x) / GRID_SIZE) * GRID_SIZE;
+            const newY = Math.round((pos.y - dragOffset.y) / GRID_SIZE) * GRID_SIZE;
+
+            // Clear routes if component actually moved
+            if (newX !== selectedComponent.x || newY !== selectedComponent.y) {
+                clearRoutes();
+            }
+
+            selectedComponent.x = newX;
+            selectedComponent.y = newY;
+
+            render();
+            updateScoreDisplay();
+        });
+
+        canvas.addEventListener('mouseup', () => {
+            isDragging = false;
+        });
+
+        canvas.addEventListener('mouseleave', () => {
+            isDragging = false;
+        });
+
+        canvas.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const pos = screenToBoard(e.clientX - rect.left, e.clientY - rect.top);
+
+            const comp = getComponentAt(pos.x, pos.y);
+            if (comp) {
+                rotateComponent(comp);
+            }
+        });
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'r' || e.key === 'R') {
+                if (selectedComponent) {
+                    rotateComponent(selectedComponent);
+                }
+            }
+        });
+
+        function rotateComponent(comp) {
+            comp.rotation = (comp.rotation + 90) % 360;
+            clearRoutes();
+            updateComponentList();
+            render();
+            updateScoreDisplay();
+        }
+
+        // ============================================
+        // COMPONENT LIST
+        // ============================================
+
+        function updateComponentList() {
+            const list = document.getElementById('component-list');
+            list.innerHTML = '';
+
+            for (const comp of components) {
+                const item = document.createElement('div');
+                item.className = 'component-item' + (comp === selectedComponent ? ' selected' : '');
+                item.innerHTML = `
+                    <div class="name">${comp.id}: ${comp.name}</div>
+                    <div class="details">Pos: (${comp.x}, ${comp.y}) Rot: ${comp.rotation}°</div>
+                `;
+                item.onclick = () => {
+                    selectedComponent = comp;
+                    updateComponentList();
+                    render();
+                };
+                list.appendChild(item);
+            }
+        }
+
+        // ============================================
+        // OPTIMIZATION ALGORITHMS
+        // ============================================
+
+        function randomPlacement() {
+            clearRoutes();
+
+            // Calculate total component area to determine reasonable board size
+            let totalArea = 0;
+            for (const comp of components) {
+                const dims = getRotatedDimensions(comp);
+                totalArea += dims.width * dims.height;
+            }
+
+            // Board size: sqrt of 3x total component area (allows spacing for routing)
+            // But cap it at a reasonable maximum
+            const areaSize = Math.min(50, Math.max(30, Math.sqrt(totalArea * 3)));
+
+            for (const comp of components) {
+                const dims = getRotatedDimensions(comp);
+                let attempts = 0;
+                const maxAttempts = 100;
+
+                do {
+                    // Keep components within bounds (accounting for component size)
+                    comp.x = Math.floor(Math.random() * (areaSize - dims.width));
+                    comp.y = Math.floor(Math.random() * (areaSize - dims.height));
+                    comp.rotation = [0, 90, 180, 270][Math.floor(Math.random() * 4)];
+                    attempts++;
+                } while (hasCollision(comp) && attempts < maxAttempts);
+            }
+
+            // Route the new layout to evaluate it
+            routeAllNets();
+
+            updateComponentList();
+            render();
+            updateScoreDisplay();
+        }
+
+        // Simulated Annealing
+        let annealingState = null;
+
+        function initAnnealing() {
+            // Route initial state to get baseline score
+            routeAllNets();
+
+            // Save initial state including routes
+            const initialState = {
+                components: components.map(c => ({
+                    id: c.id,
+                    x: c.x,
+                    y: c.y,
+                    rotation: c.rotation
+                })),
+                routes: JSON.parse(JSON.stringify(routes)),
+                routingResult: routingResult ? { ...routingResult } : null
+            };
+
+            const initialScore = calculateScore().total;
+
+            return {
+                temperature: 100,
+                coolingRate: 0.99,  // Slower cooling since each step is expensive
+                minTemperature: 0.1,
+                bestScore: initialScore,
+                bestState: initialState,
+                currentScore: initialScore,
+                iteration: 0
+            };
+        }
+
+        function annealStep() {
+            if (!annealingState || annealingState.temperature < annealingState.minTemperature) {
+                annealingState = initAnnealing();
+            }
+
+            const state = annealingState;
+
+            // Pick random component
+            const comp = components[Math.floor(Math.random() * components.length)];
+
+            // Save current position and routing state
+            const oldX = comp.x;
+            const oldY = comp.y;
+            const oldRot = comp.rotation;
+            const oldRoutes = routes;
+            const oldRoutingResult = routingResult;
+
+            // Make random move
+            const moveType = Math.random();
+            if (moveType < 0.7) {
+                // Small move
+                const delta = Math.ceil(state.temperature / 20);
+                comp.x += Math.floor((Math.random() - 0.5) * delta * 2);
+                comp.y += Math.floor((Math.random() - 0.5) * delta * 2);
+            } else {
+                // Rotate
+                comp.rotation = [0, 90, 180, 270][Math.floor(Math.random() * 4)];
+            }
+
+            // Ensure non-negative positions
+            comp.x = Math.max(0, comp.x);
+            comp.y = Math.max(0, comp.y);
+
+            // Check for collision first (quick reject)
+            if (hasCollision(comp)) {
+                // Revert immediately
+                comp.x = oldX;
+                comp.y = oldY;
+                comp.rotation = oldRot;
+                state.temperature *= state.coolingRate;
+                state.iteration++;
+                return state.temperature >= state.minTemperature;
+            }
+
+            // Route the new layout to get accurate score
+            routeAllNets();
+            const newScore = calculateScore().total;
+            const deltaScore = newScore - state.currentScore;
+
+            let accept = false;
+            if (deltaScore < 0) {
+                accept = true;
+            } else {
+                // Accept worse solution with probability
+                const probability = Math.exp(-deltaScore / state.temperature);
+                accept = Math.random() < probability;
+            }
+
+            if (accept) {
+                state.currentScore = newScore;
+                if (newScore < state.bestScore) {
+                    state.bestScore = newScore;
+                    state.bestState = {
+                        components: components.map(c => ({
+                            id: c.id,
+                            x: c.x,
+                            y: c.y,
+                            rotation: c.rotation
+                        })),
+                        routes: JSON.parse(JSON.stringify(routes)),
+                        routingResult: routingResult ? { ...routingResult } : null
+                    };
+                }
+            } else {
+                // Revert position and routing state
+                comp.x = oldX;
+                comp.y = oldY;
+                comp.rotation = oldRot;
+                routes = oldRoutes;
+                routingResult = oldRoutingResult;
+            }
+
+            // Cool down
+            state.temperature *= state.coolingRate;
+            state.iteration++;
+
+            updateComponentList();
+            render();
+            updateScoreDisplay();
+
+            return state.temperature >= state.minTemperature;
+        }
+
+        async function runSimulatedAnnealing() {
+            annealingState = initAnnealing();
+
+            const iterate = () => {
+                // Run one step per frame (routing is expensive)
+                if (!annealStep()) {
+                    // Restore best state including routes
+                    const best = annealingState.bestState;
+                    for (const saved of best.components) {
+                        const comp = components.find(c => c.id === saved.id);
+                        if (comp) {
+                            comp.x = saved.x;
+                            comp.y = saved.y;
+                            comp.rotation = saved.rotation;
+                        }
+                    }
+                    routes = best.routes || [];
+                    routingResult = best.routingResult;
+
+                    console.log(`Annealing complete. Best score: ${annealingState.bestScore}`);
+                    console.log(`Routable: ${routingResult?.success ? 'Yes' : 'No'}`);
+
+                    updateComponentList();
+                    render();
+                    updateScoreDisplay();
+                    return;
+                }
+                requestAnimationFrame(iterate);
+            };
+
+            iterate();
+        }
+
+        function resetLayout() {
+            initializeCircuit();
+            selectedComponent = null;
+            annealingState = null;
+            routeAllNets();  // Route the reset layout
+            updateComponentList();
+            render();
+            updateScoreDisplay();
+        }
+
+        function runRouting() {
+            console.log('Starting routing...');
+            const startTime = performance.now();
+            const result = routeAllNets();
+            const elapsed = (performance.now() - startTime).toFixed(1);
+
+            render();
+            updateScoreDisplay();
+
+            if (!result.success) {
+                console.log(`Routing completed in ${elapsed}ms`);
+                console.log('Failed to route nets:', result.unroutedNets);
+                console.log('Successfully routed:', result.routedNets);
+            } else {
+                console.log(`All ${result.routedNets.length} nets routed successfully in ${elapsed}ms!`);
+                console.log('Total routes:', routes.length);
+                const viaCount = routes.reduce((sum, r) =>
+                    sum + r.path.filter(p => p.isVia).length / 2, 0);
+                console.log('Total vias:', Math.round(viaCount));
+            }
+        }
+
+        // ============================================
+        // INITIALIZATION
+        // ============================================
+
+        window.addEventListener('resize', resizeCanvas);
+
+        initializeCircuit();
+        routeAllNets();  // Route the initial layout
+        resizeCanvas();
+        updateComponentList();
+        updateScoreDisplay();
+    </script>
+</body>
+</html>
