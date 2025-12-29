@@ -546,6 +546,143 @@
             return positions;
         }
 
+        // Generate hash from a component state array
+        function hashComponentState(componentState) {
+            const positions = componentState.map(c =>
+                `${c.id}:${c.x},${c.y},${c.rotation}`
+            ).sort().join('|');
+            return positions;
+        }
+
+        // Check if a component state would cause collisions
+        function wouldCollide(componentState) {
+            for (let i = 0; i < componentState.length; i++) {
+                const comp1 = componentState[i];
+                const pkg1 = COMPONENT_TYPES[components.find(c => c.id === comp1.id).packageType];
+                const dims1 = (comp1.rotation === 90 || comp1.rotation === 270)
+                    ? { width: pkg1.height, height: pkg1.width }
+                    : { width: pkg1.width, height: pkg1.height };
+                const b1 = {
+                    x1: comp1.x, y1: comp1.y,
+                    x2: comp1.x + dims1.width, y2: comp1.y + dims1.height
+                };
+
+                for (let j = i + 1; j < componentState.length; j++) {
+                    const comp2 = componentState[j];
+                    const pkg2 = COMPONENT_TYPES[components.find(c => c.id === comp2.id).packageType];
+                    const dims2 = (comp2.rotation === 90 || comp2.rotation === 270)
+                        ? { width: pkg2.height, height: pkg2.width }
+                        : { width: pkg2.width, height: pkg2.height };
+                    const b2 = {
+                        x1: comp2.x, y1: comp2.y,
+                        x2: comp2.x + dims2.width, y2: comp2.y + dims2.height
+                    };
+
+                    // Check overlap
+                    if (!(b1.x2 <= b2.x1 || b2.x2 <= b1.x1 ||
+                          b1.y2 <= b2.y1 || b2.y2 <= b1.y1)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        // Generate all possible next states from a given component state
+        function generatePossibleMoves(componentState) {
+            const moves = [];
+
+            for (let i = 0; i < componentState.length; i++) {
+                const comp = componentState[i];
+
+                // Translations (1mm in each direction)
+                const translations = [
+                    { dx: 1, dy: 0 },
+                    { dx: -1, dy: 0 },
+                    { dx: 0, dy: 1 },
+                    { dx: 0, dy: -1 }
+                ];
+
+                for (const t of translations) {
+                    const newX = comp.x + t.dx;
+                    const newY = comp.y + t.dy;
+
+                    // Skip if position becomes negative
+                    if (newX < 0 || newY < 0) continue;
+
+                    const newState = componentState.map((c, j) => {
+                        if (j === i) {
+                            return { ...c, x: newX, y: newY };
+                        }
+                        return { ...c };
+                    });
+
+                    // Skip if would cause collision
+                    if (!wouldCollide(newState)) {
+                        moves.push(newState);
+                    }
+                }
+
+                // Rotations (to other 3 orientations)
+                const rotations = [0, 90, 180, 270].filter(r => r !== comp.rotation);
+                for (const r of rotations) {
+                    const newState = componentState.map((c, j) => {
+                        if (j === i) {
+                            return { ...c, rotation: r };
+                        }
+                        return { ...c };
+                    });
+
+                    // Skip if would cause collision
+                    if (!wouldCollide(newState)) {
+                        moves.push(newState);
+                    }
+                }
+            }
+
+            return moves;
+        }
+
+        // Add potential edges from a visited node to all possible moves
+        function addPotentialEdges(nodeId) {
+            const node = stateHistory.nodes.find(n => n.id === nodeId);
+            if (!node || !node.componentState || !node.visited) return;
+
+            const possibleMoves = generatePossibleMoves(node.componentState);
+
+            for (const moveState of possibleMoves) {
+                const hash = hashComponentState(moveState);
+
+                // Check if node with this hash exists
+                let targetNode = stateHistory.nodes.find(n => n.stateHash === hash);
+
+                if (!targetNode) {
+                    // Create potential (unvisited) node
+                    const newNodeId = stateHistory.nodes.length + 1;
+                    targetNode = {
+                        id: newNodeId,
+                        score: null,
+                        stateHash: hash,
+                        source: 'potential',
+                        visited: false,
+                        componentState: moveState
+                    };
+                    stateHistory.nodes.push(targetNode);
+                }
+
+                // Add edge if it doesn't exist
+                const linkExists = stateHistory.links.some(l =>
+                    l.source === nodeId && l.target === targetNode.id
+                );
+                if (!linkExists) {
+                    stateHistory.links.push({
+                        source: nodeId,
+                        target: targetNode.id
+                    });
+                }
+            }
+        }
+
         // Capture current state and add to history
         // createEdge: whether to create an edge from the previous state (false for random jumps)
         function captureState(source = 'manual', createEdge = true) {
@@ -570,6 +707,7 @@
                         });
                     }
                 }
+
                 stateHistory.currentNodeId = existingNode.id;
                 updateGraph();
                 return existingNode.id;
@@ -582,6 +720,7 @@
                 score,
                 stateHash: hash,
                 source,
+                visited: true,
                 // Store component positions for potential restoration
                 componentState: components.map(c => ({
                     id: c.id,
@@ -657,14 +796,42 @@
                     }
                     return getScoreColor(node.score);
                 })
-                .nodeOpacity(0.85)
+                .nodeOpacity(0.9)
                 .nodeResolution(16)
-                .nodeRelSize(4)
-                .nodeVal(node => node.id === stateHistory.currentNodeId ? 3 : 1)
+                .nodeRelSize(5)
+                .nodeVal(node => node.id === stateHistory.currentNodeId ? 4 : 1)
                 .nodeLabel(node => `State #${node.id}\nScore: ${node.score}\nSource: ${node.source}`)
-                .linkColor(() => 'rgba(74, 144, 217, 0.3)')
-                .linkWidth(1)
-                .linkOpacity(0.5)
+                .linkColor(link => {
+                    // Highlight path edges in yellow
+                    if (currentTraversalPath.length > 1) {
+                        const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
+                        const targetId = typeof link.target === 'object' ? link.target.id : link.target;
+                        for (let i = 0; i < currentTraversalPath.length - 1; i++) {
+                            const a = currentTraversalPath[i];
+                            const b = currentTraversalPath[i + 1];
+                            if ((sourceId === a && targetId === b) || (sourceId === b && targetId === a)) {
+                                return '#ffff00'; // Yellow for path
+                            }
+                        }
+                    }
+                    return 'rgba(74, 144, 217, 0.3)';
+                })
+                .linkWidth(link => {
+                    // Make path edges thicker
+                    if (currentTraversalPath.length > 1) {
+                        const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
+                        const targetId = typeof link.target === 'object' ? link.target.id : link.target;
+                        for (let i = 0; i < currentTraversalPath.length - 1; i++) {
+                            const a = currentTraversalPath[i];
+                            const b = currentTraversalPath[i + 1];
+                            if ((sourceId === a && targetId === b) || (sourceId === b && targetId === a)) {
+                                return 3;
+                            }
+                        }
+                    }
+                    return 1;
+                })
+                .linkOpacity(0.6)
                 .linkDirectionalArrowLength(3)
                 .linkDirectionalArrowRelPos(1)
                 .onNodeClick(node => {
@@ -724,11 +891,9 @@
             }
         }
 
-        // Restore a previous state from the graph
-        function restoreState(node) {
-            if (!node.componentState) return;
-
-            for (const saved of node.componentState) {
+        // Helper to apply a component state to the board
+        function applyComponentState(componentState) {
+            for (const saved of componentState) {
                 const comp = components.find(c => c.id === saved.id);
                 if (comp) {
                     comp.x = saved.x;
@@ -736,14 +901,134 @@
                     comp.rotation = saved.rotation;
                 }
             }
+        }
 
-            // Re-route and update
+        // Visit a node (score it and add its potential edges)
+        function visitNode(node, source = 'clicked') {
+            if (!node || node.visited || !node.componentState) return;
+
+            // Apply this node's state
+            applyComponentState(node.componentState);
             routeAllNets();
-            stateHistory.currentNodeId = node.id;
 
-            updateComponentList();
-            render();
-            updateScoreDisplay();
+            const score = calculateScore().total;
+            node.visited = true;
+            node.score = score;
+            node.source = source;
+            stateHistory.minScore = Math.min(stateHistory.minScore, score);
+            stateHistory.maxScore = Math.max(stateHistory.maxScore, score);
+
+            // Add potential edges from this newly visited node
+            addPotentialEdges(node.id);
+        }
+
+        // Get all adjacent (connected) node IDs for a given node
+        function getAdjacentNodeIds(nodeId) {
+            const adjacent = new Set();
+            for (const link of stateHistory.links) {
+                if (link.source === nodeId) {
+                    adjacent.add(link.target);
+                }
+                if (link.target === nodeId) {
+                    adjacent.add(link.source);
+                }
+            }
+            return adjacent;
+        }
+
+        // Find shortest path between two nodes using BFS
+        function findShortestPath(fromId, toId) {
+            if (fromId === toId) return [fromId];
+
+            const visited = new Set([fromId]);
+            const queue = [[fromId]];
+
+            while (queue.length > 0) {
+                const path = queue.shift();
+                const currentId = path[path.length - 1];
+
+                // Get all adjacent nodes
+                const adjacentIds = getAdjacentNodeIds(currentId);
+
+                for (const adjId of adjacentIds) {
+                    if (adjId === toId) {
+                        return [...path, adjId];
+                    }
+                    if (!visited.has(adjId)) {
+                        visited.add(adjId);
+                        queue.push([...path, adjId]);
+                    }
+                }
+            }
+
+            return null; // No path found
+        }
+
+        // Track the current traversal path for highlighting
+        let currentTraversalPath = [];
+        let isTraversing = false;
+
+        // Restore a previous state from the graph
+        function restoreState(node) {
+            if (!node.componentState) return;
+
+            // If already traversing, ignore clicks
+            if (isTraversing) return;
+
+            // If clicking on current node, do nothing
+            if (node.id === stateHistory.currentNodeId) return;
+
+            // Find shortest path from current node to clicked node
+            const path = findShortestPath(stateHistory.currentNodeId, node.id);
+
+            if (path && path.length > 1) {
+                // Path found - traverse it with animation
+                traversePath(path);
+            } else {
+                // No path found - jump directly
+                applyComponentState(node.componentState);
+                routeAllNets();
+                stateHistory.currentNodeId = node.id;
+                updateComponentList();
+                render();
+                updateScoreDisplay();
+                updateGraph();
+            }
+        }
+
+        // Traverse a path with animation
+        async function traversePath(path) {
+            isTraversing = true;
+            currentTraversalPath = path;
+            updateGraph(); // Show the full path highlighted
+
+            // Traverse each node in the path (skip the first one, it's current)
+            for (let i = 1; i < path.length; i++) {
+                const nodeId = path[i];
+                const node = stateHistory.nodes.find(n => n.id === nodeId);
+
+                if (node && node.componentState) {
+                    // Update current position in path for highlighting
+                    currentTraversalPath = path.slice(0, i + 1);
+
+                    // Apply this node's state
+                    applyComponentState(node.componentState);
+                    routeAllNets();
+                    stateHistory.currentNodeId = node.id;
+
+                    updateComponentList();
+                    render();
+                    updateScoreDisplay();
+                    updateGraph();
+
+                    // Wait before next step
+                    await new Promise(resolve => setTimeout(resolve, 30));
+                }
+            }
+
+            // Clear traversal state
+            currentTraversalPath = [];
+            isTraversing = false;
             updateGraph();
         }
 
@@ -769,11 +1054,9 @@
             // Build updated nodes, preserving positions for existing nodes
             const nodes = stateHistory.nodes.map(n => {
                 const existing = existingNodeMap.get(n.id);
-                const isNew = !existing;
 
                 return {
                     ...n,
-                    color: n.id === stateHistory.currentNodeId ? '#ffffff' : getScoreColor(n.score),
                     // Preserve position if exists, otherwise place near current node with small random offset
                     x: existing ? existing.x : (currentNodePos.x || 0) + (Math.random() - 0.5) * 30,
                     y: existing ? existing.y : (currentNodePos.y || 0) + (Math.random() - 0.5) * 30,
@@ -787,6 +1070,41 @@
             }));
 
             forceGraph.graphData({ nodes, links });
+
+            // Force re-render of visual properties by re-applying accessors
+            forceGraph.nodeColor(node => {
+                if (node.id === stateHistory.currentNodeId) {
+                    return '#ffffff';
+                }
+                return getScoreColor(node.score);
+            }).nodeVal(node => node.id === stateHistory.currentNodeId ? 4 : 1)
+            .linkColor(link => {
+                if (currentTraversalPath.length > 1) {
+                    const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
+                    const targetId = typeof link.target === 'object' ? link.target.id : link.target;
+                    for (let i = 0; i < currentTraversalPath.length - 1; i++) {
+                        const a = currentTraversalPath[i];
+                        const b = currentTraversalPath[i + 1];
+                        if ((sourceId === a && targetId === b) || (sourceId === b && targetId === a)) {
+                            return '#ffff00';
+                        }
+                    }
+                }
+                return 'rgba(74, 144, 217, 0.3)';
+            }).linkWidth(link => {
+                if (currentTraversalPath.length > 1) {
+                    const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
+                    const targetId = typeof link.target === 'object' ? link.target.id : link.target;
+                    for (let i = 0; i < currentTraversalPath.length - 1; i++) {
+                        const a = currentTraversalPath[i];
+                        const b = currentTraversalPath[i + 1];
+                        if ((sourceId === a && targetId === b) || (sourceId === b && targetId === a)) {
+                            return 3;
+                        }
+                    }
+                }
+                return 1;
+            });
 
             // Update stats display
             const statsEl = document.getElementById('graph-stats');
@@ -1816,6 +2134,7 @@
 
         // Simulated Annealing
         let annealingState = null;
+        let annealingRunning = false;
 
         function initAnnealing() {
             // Route initial state to get baseline score
@@ -1941,12 +2260,71 @@
             return state.temperature >= state.minTemperature;
         }
 
+        function stopAnnealing() {
+            if (!annealingRunning) return;
+
+            annealingRunning = false;
+
+            // Restore best state found so far
+            if (annealingState && annealingState.bestState) {
+                const best = annealingState.bestState;
+                for (const saved of best.components) {
+                    const comp = components.find(c => c.id === saved.id);
+                    if (comp) {
+                        comp.x = saved.x;
+                        comp.y = saved.y;
+                        comp.rotation = saved.rotation;
+                    }
+                }
+                routes = best.routes || [];
+                routingResult = best.routingResult;
+
+                // Capture the best state
+                captureState('anneal-best');
+
+                console.log(`Annealing stopped. Best score: ${annealingState.bestScore}`);
+                console.log(`Routable: ${routingResult?.success ? 'Yes' : 'No'}`);
+            }
+
+            // Reset button
+            const btn = document.querySelector('.btn-anneal');
+            if (btn) {
+                btn.textContent = 'Anneal';
+                btn.style.background = '#e94560';
+            }
+
+            updateComponentList();
+            render();
+            updateScoreDisplay();
+        }
+
         async function runSimulatedAnnealing() {
+            // If already running, stop it
+            if (annealingRunning) {
+                stopAnnealing();
+                return;
+            }
+
+            annealingRunning = true;
             annealingState = initAnnealing();
 
+            // Update button to show it can be stopped
+            const btn = document.querySelector('.btn-anneal');
+            if (btn) {
+                btn.textContent = 'Stop';
+                btn.style.background = '#dc3545';
+            }
+
             const iterate = () => {
+                // Check if we should stop
+                if (!annealingRunning) {
+                    return;
+                }
+
                 // Run one step per frame (routing is expensive)
                 if (!annealStep()) {
+                    annealingRunning = false;
+
                     // Restore best state including routes
                     const best = annealingState.bestState;
                     for (const saved of best.components) {
@@ -1966,6 +2344,12 @@
                     console.log(`Annealing complete. Best score: ${annealingState.bestScore}`);
                     console.log(`Routable: ${routingResult?.success ? 'Yes' : 'No'}`);
 
+                    // Reset button
+                    if (btn) {
+                        btn.textContent = 'Anneal';
+                        btn.style.background = '#e94560';
+                    }
+
                     updateComponentList();
                     render();
                     updateScoreDisplay();
@@ -1978,6 +2362,16 @@
         }
 
         function resetLayout() {
+            // Stop annealing if running
+            if (annealingRunning) {
+                annealingRunning = false;
+                const btn = document.querySelector('.btn-anneal');
+                if (btn) {
+                    btn.textContent = 'Anneal';
+                    btn.style.background = '#e94560';
+                }
+            }
+
             initializeCircuit();
             selectedComponent = null;
             annealingState = null;
