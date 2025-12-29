@@ -446,6 +446,7 @@
         const TRACE_WIDTH = 0.3;       // Trace width in mm
         const VIA_COST = 2;            // Extra cost for placing a via (lower = more willing to use vias)
         const UNROUTABLE_PENALTY = 1000; // Score penalty for each unroutable net
+        const COLLISION_PENALTY = 2000;  // Score penalty for each pair of overlapping components
 
         // ============================================
         // COMPONENT DEFINITIONS
@@ -551,6 +552,48 @@
                 `${c.id}:${c.x},${c.y},${c.rotation}`
             ).sort().join('|');
             return positions;
+        }
+
+        // Check if two component states are adjacent (reachable by a single valid move)
+        // A valid move is: one component moved in ONE axis only, OR one component rotated 90°
+        function areStatesAdjacent(state1, state2) {
+            if (!state1 || !state2) return false;
+
+            let changedComponents = 0;
+            let validChange = false;
+
+            for (const comp1 of state1) {
+                const comp2 = state2.find(c => c.id === comp1.id);
+                if (!comp2) return false;
+
+                const dx = comp2.x - comp1.x;
+                const dy = comp2.y - comp1.y;
+                const dRot = ((comp2.rotation - comp1.rotation) % 360 + 360) % 360;
+
+                if (dx !== 0 || dy !== 0 || dRot !== 0) {
+                    changedComponents++;
+
+                    if (changedComponents > 1) return false; // More than one component changed
+
+                    if (dRot !== 0) {
+                        // Rotation move - must be exactly 90° or 270° and no translation
+                        if ((dRot === 90 || dRot === 270) && dx === 0 && dy === 0) {
+                            validChange = true;
+                        } else {
+                            return false;
+                        }
+                    } else {
+                        // Translation move - must be in ONE axis only (any distance is ok due to variable step size)
+                        if ((dx !== 0 && dy === 0) || (dx === 0 && dy !== 0)) {
+                            validChange = true;
+                        } else {
+                            return false; // Diagonal move not allowed
+                        }
+                    }
+                }
+            }
+
+            return changedComponents === 1 && validChange;
         }
 
         // Check if a component state would cause collisions
@@ -688,22 +731,35 @@
             const hash = generateStateHash();
             const score = calculateScore().total;
 
+            // Get current component state for adjacency check
+            const currentComponentState = components.map(c => ({
+                id: c.id,
+                x: c.x,
+                y: c.y,
+                rotation: c.rotation
+            }));
+
             // Check if this exact state already exists
             const existingNode = stateHistory.nodes.find(n => n.stateHash === hash);
 
             if (existingNode) {
-                // State already exists - add link from previous if different and edge requested
+                // State already exists - add link from previous if different, edge requested, AND states are adjacent
                 if (createEdge &&
                     stateHistory.currentNodeId !== null &&
                     stateHistory.currentNodeId !== existingNode.id) {
-                    const linkExists = stateHistory.links.some(l =>
-                        l.source === stateHistory.currentNodeId && l.target === existingNode.id
-                    );
-                    if (!linkExists) {
-                        stateHistory.links.push({
-                            source: stateHistory.currentNodeId,
-                            target: existingNode.id
-                        });
+                    const prevNode = stateHistory.nodes.find(n => n.id === stateHistory.currentNodeId);
+                    const isAdjacent = areStatesAdjacent(prevNode?.componentState, existingNode.componentState);
+
+                    if (isAdjacent) {
+                        const linkExists = stateHistory.links.some(l =>
+                            l.source === stateHistory.currentNodeId && l.target === existingNode.id
+                        );
+                        if (!linkExists) {
+                            stateHistory.links.push({
+                                source: stateHistory.currentNodeId,
+                                target: existingNode.id
+                            });
+                        }
                     }
                 }
 
@@ -767,12 +823,17 @@
             stateHistory.minScore = Math.min(stateHistory.minScore, score);
             stateHistory.maxScore = Math.max(stateHistory.maxScore, score);
 
-            // Add link from previous state only if requested (not for random jumps)
+            // Add link from previous state only if requested AND states are adjacent
             if (createEdge && stateHistory.currentNodeId !== null) {
-                stateHistory.links.push({
-                    source: stateHistory.currentNodeId,
-                    target: nodeId
-                });
+                const prevNode = stateHistory.nodes.find(n => n.id === stateHistory.currentNodeId);
+                const isAdjacent = areStatesAdjacent(prevNode?.componentState, newNode.componentState);
+
+                if (isAdjacent) {
+                    stateHistory.links.push({
+                        source: stateHistory.currentNodeId,
+                        target: nodeId
+                    });
+                }
             }
 
             stateHistory.currentNodeId = nodeId;
@@ -782,11 +843,16 @@
         }
 
         // Get color based on normalized score (green = best, red = worst)
+        // Uses logarithmic scaling so outliers don't compress the useful range
         function getScoreColor(score) {
             const range = stateHistory.maxScore - stateHistory.minScore;
             if (range === 0) return '#4a90d9'; // Blue for single node
 
-            const normalized = (score - stateHistory.minScore) / range;
+            // Logarithmic normalization to handle large outliers
+            const logMin = Math.log(stateHistory.minScore + 1);
+            const logMax = Math.log(stateHistory.maxScore + 1);
+            const logScore = Math.log(score + 1);
+            const normalized = (logScore - logMin) / (logMax - logMin);
 
             // Interpolate from green -> yellow -> red
             if (normalized < 0.5) {
@@ -889,6 +955,11 @@
                     return describeMoveForEdge(sourceId, targetId);
                 })
                 .onLinkHover(link => {
+                    // Don't preview states while annealing is running (causes race conditions)
+                    if (annealingRunning) {
+                        return;
+                    }
+
                     // Skip if we're already hovering this same link
                     if (link && hoveredLink === link) {
                         return;
@@ -970,6 +1041,12 @@
                 .onNodeHover(node => {
                     hoveredNode = node;
                     container.style.cursor = node ? 'pointer' : 'default';
+
+                    // Don't preview states while annealing is running (causes race conditions)
+                    if (annealingRunning) {
+                        forceGraph.nodeColor(forceGraph.nodeColor()).nodeVal(forceGraph.nodeVal());
+                        return;
+                    }
 
                     // Don't interfere if we're in edge flip mode
                     if (edgeFlipInterval) {
@@ -1890,10 +1967,26 @@
             return totalLength;
         }
 
+        function countCollisions() {
+            let collisionCount = 0;
+            for (let i = 0; i < components.length; i++) {
+                for (let j = i + 1; j < components.length; j++) {
+                    if (componentsOverlap(components[i], components[j])) {
+                        collisionCount++;
+                    }
+                }
+            }
+            return collisionCount;
+        }
+
         function calculateScore() {
             const bbox = calculateBoundingBox();
             const area = bbox.width * bbox.height;
             const wire = calculateWireLength();
+
+            // Calculate collision penalty
+            const collisions = countCollisions();
+            const collisionPenalty = collisions * COLLISION_PENALTY;
 
             // Calculate routing penalty
             let routingPenalty = 0;
@@ -1917,11 +2010,13 @@
             return {
                 area: Math.round(area),
                 wire: Math.round(wire),
+                collisions,
+                collisionPenalty: Math.round(collisionPenalty),
                 routingPenalty: Math.round(routingPenalty),
                 viaCount,
                 traceLength: Math.round(traceLength),
                 routable: routingResult ? routingResult.success : null,
-                total: Math.round(area + wire * 0.5 + routingPenalty)
+                total: Math.round(area + wire * 0.5 + routingPenalty + collisionPenalty)
             };
         }
 
@@ -2411,16 +2506,19 @@
             const oldRoutes = routes;
             const oldRoutingResult = routingResult;
 
-            // Make random move - only ONE change: 1mm translation OR 90 degree rotation
+            // Make random move - only ONE change: translation OR 90 degree rotation
             const moveType = Math.random();
             if (moveType < 0.7) {
-                // Move 1mm in one direction only
+                // Step size scales with temperature: 1-5mm when hot, 1mm when cool
+                const maxStep = Math.max(1, Math.round(5 * state.temperature / 100));
+                const stepSize = Math.floor(Math.random() * maxStep) + 1;
+
                 const direction = Math.floor(Math.random() * 4);
                 switch (direction) {
-                    case 0: comp.x += 1; break;  // right
-                    case 1: comp.x -= 1; break;  // left
-                    case 2: comp.y += 1; break;  // down
-                    case 3: comp.y -= 1; break;  // up
+                    case 0: comp.x += stepSize; break;  // right
+                    case 1: comp.x -= stepSize; break;  // left
+                    case 2: comp.y += stepSize; break;  // down
+                    case 3: comp.y -= stepSize; break;  // up
                 }
             } else {
                 // Rotate 90 degrees clockwise
