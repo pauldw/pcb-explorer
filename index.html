@@ -715,12 +715,41 @@
 
             // Create new node
             const nodeId = stateHistory.nodes.length + 1;
+
+            // Calculate move description from previous state
+            let moveDescription = '';
+            if (stateHistory.currentNodeId !== null) {
+                const prevNode = stateHistory.nodes.find(n => n.id === stateHistory.currentNodeId);
+                if (prevNode?.componentState) {
+                    const currentState = components.map(c => ({
+                        id: c.id, x: c.x, y: c.y, rotation: c.rotation
+                    }));
+                    // Compare to find changes
+                    for (const curr of currentState) {
+                        const prev = prevNode.componentState.find(p => p.id === curr.id);
+                        if (prev) {
+                            if (curr.x !== prev.x || curr.y !== prev.y) {
+                                moveDescription = `${curr.id} → (${curr.x}, ${curr.y})`;
+                                break;
+                            }
+                            if (curr.rotation !== prev.rotation) {
+                                const dRot = ((curr.rotation - prev.rotation) % 360 + 360) % 360;
+                                const dir = dRot === 90 ? 'CW' : 'CCW';
+                                moveDescription = `${curr.id}: rotate ${dir} → ${curr.rotation}°`;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
             const newNode = {
                 id: nodeId,
                 score,
                 stateHash: hash,
                 source,
                 visited: true,
+                moveDescription,
                 // Store component positions for potential restoration
                 componentState: components.map(c => ({
                     id: c.id,
@@ -800,8 +829,18 @@
                 .nodeResolution(16)
                 .nodeRelSize(5)
                 .nodeVal(node => node.id === stateHistory.currentNodeId ? 4 : 1)
-                .nodeLabel(node => `State #${node.id}\nScore: ${node.score}\nSource: ${node.source}`)
+                .nodeLabel(node => {
+                    let label = `State #${node.id}\nScore: ${node.score}`;
+                    if (node.moveDescription) {
+                        label += `\nMove: ${node.moveDescription}`;
+                    }
+                    return label;
+                })
                 .linkColor(link => {
+                    // Highlight hovered edge in cyan
+                    if (hoveredLink === link) {
+                        return '#00ffff';
+                    }
                     // Highlight path edges in yellow
                     if (currentTraversalPath.length > 1) {
                         const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
@@ -817,6 +856,10 @@
                     return 'rgba(74, 144, 217, 0.3)';
                 })
                 .linkWidth(link => {
+                    // Make hovered edge thicker
+                    if (hoveredLink === link) {
+                        return 4;
+                    }
                     // Make path edges thicker
                     if (currentTraversalPath.length > 1) {
                         const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
@@ -834,6 +877,16 @@
                 .linkOpacity(0.6)
                 .linkDirectionalArrowLength(3)
                 .linkDirectionalArrowRelPos(1)
+                .linkLabel(link => {
+                    const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
+                    const targetId = typeof link.target === 'object' ? link.target.id : link.target;
+                    return describeMoveForEdge(sourceId, targetId);
+                })
+                .onLinkHover(link => {
+                    hoveredLink = link;
+                    // Re-apply link styling to update hover state
+                    forceGraph.linkColor(forceGraph.linkColor()).linkWidth(forceGraph.linkWidth());
+                })
                 .onNodeClick(node => {
                     // Restore this state when clicked
                     restoreState(node);
@@ -936,6 +989,49 @@
             return adjacent;
         }
 
+        // Determine what move an edge represents by comparing two states
+        function describeMoveForEdge(sourceNodeId, targetNodeId) {
+            const sourceNode = stateHistory.nodes.find(n => n.id === sourceNodeId);
+            const targetNode = stateHistory.nodes.find(n => n.id === targetNodeId);
+
+            if (!sourceNode?.componentState || !targetNode?.componentState) {
+                return 'Unknown move';
+            }
+
+            // Collect all changes
+            const changes = [];
+
+            // Compare each component to find what changed
+            for (let i = 0; i < sourceNode.componentState.length; i++) {
+                const src = sourceNode.componentState[i];
+                const tgt = targetNode.componentState.find(c => c.id === src.id);
+
+                if (!tgt) continue;
+
+                const dx = tgt.x - src.x;
+                const dy = tgt.y - src.y;
+                const dRot = tgt.rotation - src.rotation;
+
+                if (dx !== 0 || dy !== 0) {
+                    changes.push(`${src.id} → (${tgt.x}, ${tgt.y})`);
+                }
+
+                if (dRot !== 0) {
+                    // Normalize rotation difference
+                    let rotation = ((dRot % 360) + 360) % 360;
+                    if (rotation === 270) rotation = -90;
+                    const dir = rotation > 0 && rotation <= 180 ? 'CW' : 'CCW';
+                    changes.push(`${src.id}: rotate ${dir} → ${tgt.rotation}°`);
+                }
+            }
+
+            if (changes.length === 0) {
+                return 'No change';
+            }
+
+            return changes.join('\n');
+        }
+
         // Find shortest path between two nodes using BFS
         function findShortestPath(fromId, toId) {
             if (fromId === toId) return [fromId];
@@ -967,6 +1063,7 @@
         // Track the current traversal path for highlighting
         let currentTraversalPath = [];
         let isTraversing = false;
+        let hoveredLink = null;
 
         // Restore a previous state from the graph
         function restoreState(node) {
@@ -1079,6 +1176,9 @@
                 return getScoreColor(node.score);
             }).nodeVal(node => node.id === stateHistory.currentNodeId ? 4 : 1)
             .linkColor(link => {
+                if (hoveredLink === link) {
+                    return '#00ffff';
+                }
                 if (currentTraversalPath.length > 1) {
                     const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
                     const targetId = typeof link.target === 'object' ? link.target.id : link.target;
@@ -1092,6 +1192,9 @@
                 }
                 return 'rgba(74, 144, 217, 0.3)';
             }).linkWidth(link => {
+                if (hoveredLink === link) {
+                    return 4;
+                }
                 if (currentTraversalPath.length > 1) {
                     const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
                     const targetId = typeof link.target === 'object' ? link.target.id : link.target;
@@ -2182,16 +2285,21 @@
             const oldRoutes = routes;
             const oldRoutingResult = routingResult;
 
-            // Make random move
+            // Make random move - only ONE change: 1mm translation OR 90 degree rotation
             const moveType = Math.random();
             if (moveType < 0.7) {
-                // Small move
-                const delta = Math.ceil(state.temperature / 20);
-                comp.x += Math.floor((Math.random() - 0.5) * delta * 2);
-                comp.y += Math.floor((Math.random() - 0.5) * delta * 2);
+                // Move 1mm in one direction only
+                const direction = Math.floor(Math.random() * 4);
+                switch (direction) {
+                    case 0: comp.x += 1; break;  // right
+                    case 1: comp.x -= 1; break;  // left
+                    case 2: comp.y += 1; break;  // down
+                    case 3: comp.y -= 1; break;  // up
+                }
             } else {
-                // Rotate
-                comp.rotation = [0, 90, 180, 270][Math.floor(Math.random() * 4)];
+                // Rotate 90 degrees in one direction
+                const rotateDir = Math.random() < 0.5 ? 90 : -90;
+                comp.rotation = (comp.rotation + rotateDir + 360) % 360;
             }
 
             // Ensure non-negative positions
