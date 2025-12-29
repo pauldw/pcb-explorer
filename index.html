@@ -334,6 +334,8 @@
         <div class="controls">
             <button class="btn-random" onclick="randomMove()">Random Step</button>
             <button class="btn-random" onclick="randomPeek()">Random Peek</button>
+            <button class="btn-random" onclick="randomMoveX10()">Random Step x10</button>
+            <button class="btn-random" onclick="randomPeekX10()">Random Peek x10</button>
             <button class="btn-anneal" onclick="runSimulatedAnnealing()">Anneal</button>
             <button class="btn-step" onclick="annealStep()">Anneal Step</button>
             <button class="btn-reset" onclick="resetLayout()">Reset</button>
@@ -2624,6 +2626,18 @@
             render();
             updateScoreDisplay();
             updateGraph();
+        }
+
+        function randomMoveX10() {
+            for (let i = 0; i < 10; i++) {
+                randomMove();
+            }
+        }
+
+        function randomPeekX10() {
+            for (let i = 0; i < 10; i++) {
+                randomPeek();
+            }
         }
 
         // Simulated Annealing
