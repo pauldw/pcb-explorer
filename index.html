@@ -895,8 +895,6 @@
                         return;
                     }
 
-                    console.log('onLinkHover called', link);
-
                     // Clean up previous edge hover state
                     if (edgeFlipInterval) {
                         clearInterval(edgeFlipInterval);
@@ -909,10 +907,8 @@
                         // Get the two nodes connected by this edge
                         const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
                         const targetId = typeof link.target === 'object' ? link.target.id : link.target;
-                        console.log('sourceId:', sourceId, 'targetId:', targetId);
                         const sourceNode = stateHistory.nodes.find(n => n.id === sourceId);
                         const targetNode = stateHistory.nodes.find(n => n.id === targetId);
-                        console.log('sourceNode:', sourceNode, 'targetNode:', targetNode);
 
                         if (sourceNode?.componentState && targetNode?.componentState) {
                             // Save current state if not already previewing
@@ -938,10 +934,8 @@
                             forceGraph.nodeColor(forceGraph.nodeColor()).nodeVal(forceGraph.nodeVal());
 
                             // Start flipping between states
-                            console.log('Starting edge flip interval');
                             edgeFlipInterval = setInterval(() => {
                                 edgeFlipIndex = 1 - edgeFlipIndex; // Toggle 0 <-> 1
-                                console.log('Flipping to index', edgeFlipIndex);
                                 const node = nodes[edgeFlipIndex];
                                 edgePreviewNodeId = node.id;
                                 applyComponentState(node.componentState);
