@@ -2475,6 +2475,12 @@
                 // Capture accepted state for the graph
                 captureState('anneal');
             } else {
+                // Capture rejected state for the graph (but don't navigate to it)
+                const prevNodeId = stateHistory.currentNodeId;
+                captureState('anneal-rejected');
+                stateHistory.currentNodeId = prevNodeId;
+                updateGraph(); // Refresh graph to show correct current node
+
                 // Revert position and routing state
                 comp.x = oldX;
                 comp.y = oldY;
