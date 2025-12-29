@@ -2724,7 +2724,64 @@
             }
         }
 
-        function exploreNeighbourhood() {
+        // Check if two component states are adjacent (differ by exactly one 1mm cardinal move or 90° rotation)
+        function areStatesAdjacent(stateA, stateB) {
+            let differences = 0;
+
+            for (const compA of stateA) {
+                const compB = stateB.find(c => c.id === compA.id);
+                if (!compB) return false;
+
+                const dx = Math.abs(compA.x - compB.x);
+                const dy = Math.abs(compA.y - compB.y);
+                const dRot = Math.abs(compA.rotation - compB.rotation);
+
+                // Check for 90° rotation (90 or 270 which wraps around)
+                const isRotationDiff = (dx === 0 && dy === 0 && (dRot === 90 || dRot === 270));
+                // Check for 1mm cardinal move (not diagonal)
+                const is1mmMove = ((dx === 1 && dy === 0) || (dx === 0 && dy === 1)) && dRot === 0;
+
+                if (isRotationDiff || is1mmMove) {
+                    differences++;
+                } else if (dx !== 0 || dy !== 0 || dRot !== 0) {
+                    // Some other difference - not adjacent
+                    return false;
+                }
+            }
+
+            return differences === 1;
+        }
+
+        // Add missing edges between adjacent nodes in the given set
+        function addMissingEdges(nodeIds) {
+            const nodes = nodeIds.map(id => stateHistory.nodes.find(n => n.id === id)).filter(Boolean);
+
+            for (let i = 0; i < nodes.length; i++) {
+                for (let j = i + 1; j < nodes.length; j++) {
+                    const nodeA = nodes[i];
+                    const nodeB = nodes[j];
+
+                    if (!nodeA.componentState || !nodeB.componentState) continue;
+
+                    // Check if adjacent
+                    if (areStatesAdjacent(nodeA.componentState, nodeB.componentState)) {
+                        // Check if edge already exists
+                        const edgeExists = stateHistory.links.some(link =>
+                            (link.source === nodeA.id && link.target === nodeB.id) ||
+                            (link.source === nodeB.id && link.target === nodeA.id) ||
+                            (link.source.id === nodeA.id && link.target.id === nodeB.id) ||
+                            (link.source.id === nodeB.id && link.target.id === nodeA.id)
+                        );
+
+                        if (!edgeExists) {
+                            stateHistory.links.push({ source: nodeA.id, target: nodeB.id });
+                        }
+                    }
+                }
+            }
+        }
+
+        async function exploreNeighbourhood() {
             if (!selectedComponent) return;
 
             const comp = selectedComponent;
@@ -2734,6 +2791,9 @@
             const initialY = comp.y;
             const initialRot = comp.rotation;
             const initialNodeId = stateHistory.currentNodeId;
+
+            // Track nodes before exploration to find new ones later
+            const nodeIdsBefore = new Set(stateHistory.nodes.map(n => n.id));
 
             // 8 directions: N, NE, E, SE, S, SW, W, NW
             const directions = [
@@ -2749,6 +2809,35 @@
 
             // 4 rotations: 0, 90, 180, 270
             const rotations = [0, 90, 180, 270];
+
+            // First explore all rotations at current position
+            for (const rot of rotations) {
+                if (rot === initialRot) continue; // Skip current rotation
+
+                // Return to initial node first
+                comp.x = initialX;
+                comp.y = initialY;
+                comp.rotation = initialRot;
+                stateHistory.currentNodeId = initialNodeId;
+
+                // Apply rotation
+                comp.rotation = rot;
+
+                // Route and capture state
+                routeAllNets();
+                captureStateWithIntermediates(
+                    [{ id: comp.id, x: initialX, y: initialY, rotation: initialRot }].concat(
+                        components.filter(c => c !== comp).map(c => ({
+                            id: c.id, x: c.x, y: c.y, rotation: c.rotation
+                        }))
+                    ),
+                    'neighbourhood',
+                    true
+                );
+                render();
+                updateGraph();
+                await new Promise(resolve => requestAnimationFrame(resolve));
+            }
 
             // Explore all 8 directions × 4 rotations = 32 states
             for (const dir of directions) {
@@ -2783,6 +2872,9 @@
                         'neighbourhood',
                         true
                     );
+                    render();
+                    updateGraph();
+                    await new Promise(resolve => requestAnimationFrame(resolve));
                 }
             }
 
@@ -2807,6 +2899,10 @@
 
             stateHistory.currentNodeId = initialNodeId;
 
+            // Add missing edges between all explored nodes (including initial)
+            const exploredNodeIds = [initialNodeId, ...stateHistory.nodes.filter(n => !nodeIdsBefore.has(n.id)).map(n => n.id)];
+            addMissingEdges(exploredNodeIds);
+
             updateComponentList();
             render();
             updateScoreDisplay();
@@ -2822,6 +2918,9 @@
                 y: c.y,
                 rotation: c.rotation
             }));
+
+            // Track nodes before exploration to find new ones later
+            const nodeIdsBefore = new Set(stateHistory.nodes.map(n => n.id));
 
             // 8 directions: N, NE, E, SE, S, SW, W, NW
             const directions = [
@@ -2843,6 +2942,29 @@
                 const initialX = comp.x;
                 const initialY = comp.y;
                 const initialRot = comp.rotation;
+
+                // First explore all rotations at current position
+                for (const rot of rotations) {
+                    if (rot === initialRot) continue; // Skip current rotation
+
+                    // Return to initial node first
+                    applyComponentState(initialComponentState);
+                    stateHistory.currentNodeId = initialNodeId;
+
+                    // Apply rotation to this component
+                    comp.rotation = rot;
+
+                    // Route and capture state
+                    routeAllNets();
+                    captureStateWithIntermediates(
+                        initialComponentState,
+                        'neighbourhood',
+                        true
+                    );
+                    render();
+                    updateGraph();
+                    await new Promise(resolve => requestAnimationFrame(resolve));
+                }
 
                 // Explore all 8 directions × 4 rotations = 32 states for this component
                 for (const dir of directions) {
@@ -2879,6 +3001,9 @@
                             'neighbourhood',
                             true
                         );
+                        render();
+                        updateGraph();
+                        await new Promise(resolve => requestAnimationFrame(resolve));
                     }
                 }
 
@@ -2904,7 +3029,7 @@
                 updateGraph();
 
                 // Small delay to allow UI to update
-                await new Promise(resolve => setTimeout(resolve, 10));
+                await new Promise(resolve => requestAnimationFrame(resolve));
             }
 
             // Return to initial state
@@ -2918,6 +3043,10 @@
             }
 
             stateHistory.currentNodeId = initialNodeId;
+
+            // Add missing edges between all explored nodes (including initial)
+            const exploredNodeIds = [initialNodeId, ...stateHistory.nodes.filter(n => !nodeIdsBefore.has(n.id)).map(n => n.id)];
+            addMissingEdges(exploredNodeIds);
 
             updateComponentList();
             render();
