@@ -360,6 +360,7 @@
             <div class="help">
                 <p><kbd>Click</kbd> Select component</p>
                 <p><kbd>Drag</kbd> Move component</p>
+                <p><kbd>Arrows</kbd> Move selected 1mm</p>
                 <p><kbd>R</kbd> Rotate selected 90°</p>
                 <p><kbd>Right-click</kbd> Rotate component</p>
             </div>
@@ -2461,6 +2462,36 @@
                 if (selectedComponent) {
                     rotateComponent(selectedComponent);
                 }
+            }
+            // Arrow key movement for selected component
+            if (selectedComponent && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+                e.preventDefault(); // Prevent page scrolling
+
+                let dx = 0, dy = 0;
+                switch (e.key) {
+                    case 'ArrowUp':    dy = -1; break;
+                    case 'ArrowDown':  dy = 1; break;
+                    case 'ArrowLeft':  dx = -1; break;
+                    case 'ArrowRight': dx = 1; break;
+                }
+
+                const newX = selectedComponent.x + dx;
+                const newY = selectedComponent.y + dy;
+
+                // Don't allow negative positions
+                if (newX < 0 || newY < 0) return;
+
+                // Clear routes and move component
+                clearRoutes();
+                selectedComponent.x = newX;
+                selectedComponent.y = newY;
+
+                // Route and capture state (same as drag end)
+                routeAllNets();
+                updateComponentList();
+                render();
+                updateScoreDisplay();
+                captureState('manual');
             }
         });
 
