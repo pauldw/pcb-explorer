@@ -518,6 +518,7 @@
         let selectedComponent = null;
         let isDragging = false;
         let dragOffset = { x: 0, y: 0 };
+        let dragStartState = null;  // Component states at drag start (for intermediate node creation)
 
         // Routing state
         let routes = [];           // Array of routed traces
@@ -801,6 +802,113 @@
             updateGraph();
 
             return nodeId;
+        }
+
+        // Capture state with intermediate nodes for multi-mm moves
+        // This decomposes a multi-mm or multi-direction translation into single-mm single-direction steps
+        // startState: array of {id, x, y, rotation} from before the move
+        // source: label for the move type ('manual', 'random', 'anneal', etc.)
+        // createEdge: whether to create edge from the starting node
+        function captureStateWithIntermediates(startState, source = 'manual', createEdge = true) {
+            // Get current state
+            const endState = components.map(c => ({
+                id: c.id,
+                x: c.x,
+                y: c.y,
+                rotation: c.rotation
+            }));
+
+            // Find what changed between start and end
+            let changedComp = null;
+            let startPos = null;
+            let endPos = null;
+
+            for (let i = 0; i < startState.length; i++) {
+                const start = startState[i];
+                const end = endState.find(e => e.id === start.id);
+                if (!end) continue;
+
+                const dx = end.x - start.x;
+                const dy = end.y - start.y;
+                const dRot = end.rotation - start.rotation;
+
+                if (dx !== 0 || dy !== 0 || dRot !== 0) {
+                    changedComp = components.find(c => c.id === start.id);
+                    startPos = { x: start.x, y: start.y, rotation: start.rotation };
+                    endPos = { x: end.x, y: end.y, rotation: end.rotation };
+                    break;
+                }
+            }
+
+            // If nothing changed, just capture current state
+            if (!changedComp) {
+                return captureState(source, createEdge);
+            }
+
+            // If only rotation changed (no translation), capture directly
+            if (startPos.x === endPos.x && startPos.y === endPos.y) {
+                return captureState(source, createEdge);
+            }
+
+            // Decompose translation into single-mm single-direction steps
+            const dx = endPos.x - startPos.x;
+            const dy = endPos.y - startPos.y;
+
+            // Generate intermediate positions: all x moves first, then all y moves
+            const steps = [];
+            let currentX = startPos.x;
+            let currentY = startPos.y;
+
+            // X moves
+            const xDir = dx > 0 ? 1 : -1;
+            for (let i = 0; i < Math.abs(dx); i++) {
+                currentX += xDir;
+                steps.push({ x: currentX, y: currentY });
+            }
+
+            // Y moves
+            const yDir = dy > 0 ? 1 : -1;
+            for (let i = 0; i < Math.abs(dy); i++) {
+                currentY += yDir;
+                steps.push({ x: currentX, y: currentY });
+            }
+
+            // If we only have one step, capture directly
+            if (steps.length <= 1) {
+                return captureState(source, createEdge);
+            }
+
+            // Store the final position to restore after creating intermediates
+            const finalX = changedComp.x;
+            const finalY = changedComp.y;
+            const finalRoutes = JSON.parse(JSON.stringify(routes));
+            const finalRoutingResult = routingResult ? { ...routingResult } : null;
+
+            // Create intermediate nodes (all but the last step)
+            let lastNodeId = null;
+            for (let i = 0; i < steps.length - 1; i++) {
+                const step = steps[i];
+
+                // Apply intermediate position
+                changedComp.x = step.x;
+                changedComp.y = step.y;
+
+                // Route this intermediate state
+                routeAllNets();
+
+                // Capture it (first step uses createEdge param, rest always create edges)
+                const edgeToCreate = (i === 0) ? createEdge : true;
+                lastNodeId = captureState(source + '-step', edgeToCreate);
+            }
+
+            // Restore final position and routes
+            changedComp.x = finalX;
+            changedComp.y = finalY;
+            routes = finalRoutes;
+            routingResult = finalRoutingResult;
+
+            // Capture final state with edge to last intermediate
+            return captureState(source, true);
         }
 
         // Get color based on normalized score (green = best, red = worst)
@@ -2275,6 +2383,13 @@
                     x: pos.x - comp.x,
                     y: pos.y - comp.y
                 };
+                // Save component states at drag start for intermediate node creation
+                dragStartState = components.map(c => ({
+                    id: c.id,
+                    x: c.x,
+                    y: c.y,
+                    rotation: c.rotation
+                }));
 
                 // Move to top
                 const idx = components.indexOf(comp);
@@ -2316,9 +2431,15 @@
                 routeAllNets();
                 render();
                 updateScoreDisplay();
-                captureState('manual');
+                // Use intermediate capture to decompose multi-mm moves
+                if (dragStartState) {
+                    captureStateWithIntermediates(dragStartState, 'manual');
+                } else {
+                    captureState('manual');
+                }
             }
             isDragging = false;
+            dragStartState = null;
         }, true);  // Use capture phase to run before 3D graph handlers
 
 
@@ -2418,10 +2539,18 @@
         }
 
         function randomMove() {
+            // Save start state for intermediate node creation
+            const startState = components.map(c => ({
+                id: c.id,
+                x: c.x,
+                y: c.y,
+                rotation: c.rotation
+            }));
+
             // Pick random component
             const comp = components[Math.floor(Math.random() * components.length)];
 
-            // Save current position
+            // Save current position for collision revert
             const oldX = comp.x;
             const oldY = comp.y;
             const oldRot = comp.rotation;
@@ -2463,8 +2592,8 @@
             render();
             updateScoreDisplay();
 
-            // Capture state with edge to previous state
-            captureState('random');
+            // Capture state with intermediate nodes for multi-mm moves
+            captureStateWithIntermediates(startState, 'random');
         }
 
         function randomPeek() {
@@ -2536,6 +2665,14 @@
             }
 
             const state = annealingState;
+
+            // Save start state for intermediate node creation
+            const startState = components.map(c => ({
+                id: c.id,
+                x: c.x,
+                y: c.y,
+                rotation: c.rotation
+            }));
 
             // Pick random component
             const comp = components[Math.floor(Math.random() * components.length)];
@@ -2610,12 +2747,12 @@
                         routingResult: routingResult ? { ...routingResult } : null
                     };
                 }
-                // Capture accepted state for the graph
-                captureState('anneal');
+                // Capture accepted state with intermediate nodes for multi-mm moves
+                captureStateWithIntermediates(startState, 'anneal');
             } else {
-                // Capture rejected state for the graph (but don't navigate to it)
+                // Capture rejected state with intermediate nodes (but don't navigate to it)
                 const prevNodeId = stateHistory.currentNodeId;
-                captureState('anneal-rejected');
+                captureStateWithIntermediates(startState, 'anneal-rejected');
                 stateHistory.currentNodeId = prevNodeId;
                 updateGraph(); // Refresh graph to show correct current node
 
