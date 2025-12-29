@@ -2588,11 +2588,11 @@
             const oldY = comp.y;
             const oldRot = comp.rotation;
 
-            // Make random move like high-temperature annealing (temp=100, maxStep=5)
+            // Make random move like high-temperature annealing (temp=100, maxStep=10)
             const moveType = Math.random();
             if (moveType < 0.7) {
-                // Translation: 1-5mm step
-                const stepSize = Math.floor(Math.random() * 5) + 1;
+                // Translation: 1-10mm step
+                const stepSize = Math.floor(Math.random() * 10) + 1;
                 const direction = Math.floor(Math.random() * 4);
                 switch (direction) {
                     case 0: comp.x += stepSize; break;  // right
@@ -2732,8 +2732,8 @@
             // Make random move - only ONE change: translation OR 90 degree rotation
             const moveType = Math.random();
             if (moveType < 0.7) {
-                // Step size scales with temperature: 1-5mm when hot, 1mm when cool
-                const maxStep = Math.max(1, Math.round(5 * state.temperature / 100));
+                // Step size scales with temperature: 1-10mm when hot, 1mm when cool
+                const maxStep = Math.max(1, Math.round(10 * state.temperature / 100));
                 const stepSize = Math.floor(Math.random() * maxStep) + 1;
 
                 const direction = Math.floor(Math.random() * 4);
